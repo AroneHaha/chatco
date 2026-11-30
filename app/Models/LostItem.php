@@ -83,6 +83,15 @@ class LostItem extends Model
         return $this->hasMany(LostItemPhoto::class, 'item_id')->orderBy('position');
     }
 
+    /**
+     * Leaves the item's photos out of its JSON. Used on everything sent to
+     * commuters: seeing the item would let anyone describe it as their own.
+     */
+    public function hidePhotos(): static
+    {
+        return $this->makeHidden(['image_url', 'photos']);
+    }
+
     public function releasedTo()
     {
         return $this->belongsTo(CommuterProfile::class, 'released_to');

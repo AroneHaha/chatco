@@ -3,7 +3,7 @@
         'name' => 'transeguro/api',
         'pretty_version' => 'dev-main',
         'version' => 'dev-main',
-        'reference' => '67c1412e383265f51ac6e83ef05f2a914dda9cb0',
+        'reference' => 'c1e0f393f5c8558d47dfab1c9a1c9bb78a270491',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -1037,7 +1037,7 @@
         'transeguro/api' => array(
             'pretty_version' => 'dev-main',
             'version' => 'dev-main',
-            'reference' => '67c1412e383265f51ac6e83ef05f2a914dda9cb0',
+            'reference' => 'c1e0f393f5c8558d47dfab1c9a1c9bb78a270491',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
