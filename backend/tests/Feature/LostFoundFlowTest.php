@@ -565,24 +565,46 @@ class LostFoundFlowTest extends TestCase
         $this->getJson('/api/v1/lost-found')->assertOk()->assertJsonPath('data.data.0.my_claim', null);
     }
 
-    public function test_every_commuter_tab_returns_all_item_photos_for_the_carousel(): void
+    public function test_commuters_never_receive_item_photos(): void
     {
         $item = $this->createItem();
-        foreach (range(1, 3) as $n) {
+        foreach (range(1, 2) as $n) {
             $this->post("/api/v1/admin/lost-items/{$item->id}/photos", ['image' => UploadedFile::fake()->image("photo{$n}.jpg")], ['Accept' => 'application/json'])
                 ->assertSuccessful();
         }
+        $fileNames = $item->photos()->pluck('url')->map(fn (string $url) => basename($url));
+        $this->assertCount(2, $fileNames);
+
+        // The admin still gets both photos, including from the shared detail route.
+        $this->getJson('/api/v1/admin/lost-items')->assertOk()->assertJsonCount(2, 'data.data.0.photos');
+        $this->getJson("/api/v1/admin/lost-items/{$item->id}")->assertOk()->assertJsonCount(2, 'data.photos');
+        $this->getJson("/api/v1/lost-found/{$item->id}")->assertOk()->assertJsonCount(2, 'data.photos');
 
         $this->commuter();
         $this->postJson("/api/v1/lost-found/{$item->id}/watchlist")->assertSuccessful();
-        $this->postJson("/api/v1/lost-found/{$item->id}/claim", ['proof' => 'My keychain is on the zipper'])->assertSuccessful();
 
-        // Browse, Saved and My claims all open the same detail modal.
-        $this->getJson('/api/v1/lost-found')->assertOk()->assertJsonCount(3, 'data.data.0.photos');
-        $this->getJson('/api/v1/commuter/watchlist')->assertOk()->assertJsonCount(3, 'data.data.0.item.photos');
-        $this->getJson('/api/v1/commuter/claims')->assertOk()
-            ->assertJsonCount(3, 'data.data.0.item.photos')
-            ->assertJsonPath('data.data.0.item.photos.0.position', 0);
+        $responses = [
+            'data.item' => $this->postJson("/api/v1/lost-found/{$item->id}/claim", ['proof' => 'My keychain is on the zipper'])->assertCreated(),
+            'data.data.0' => $this->getJson('/api/v1/lost-found')->assertOk(),
+            'data' => $this->getJson("/api/v1/lost-found/{$item->id}")->assertOk(),
+        ];
+        foreach ($responses as $path => $response) {
+            $this->assertItemWithoutPhotos($response, $path, $item->item_name, $fileNames);
+        }
+        foreach (['/api/v1/commuter/watchlist', '/api/v1/commuter/claims'] as $uri) {
+            $this->assertItemWithoutPhotos($this->getJson($uri)->assertOk(), 'data.data.0.item', $item->item_name, $fileNames);
+        }
+    }
+
+    /** The item is there, but neither its photo fields nor any photo file name is. */
+    private function assertItemWithoutPhotos($response, string $path, string $itemName, $fileNames): void
+    {
+        $response->assertJsonPath("{$path}.item_name", $itemName)
+            ->assertJsonMissingPath("{$path}.image_url")
+            ->assertJsonMissingPath("{$path}.photos");
+        foreach ($fileNames as $fileName) {
+            $this->assertStringNotContainsString($fileName, $response->getContent());
+        }
     }
 
     public function test_commuter_can_claim_with_proof_photos(): void

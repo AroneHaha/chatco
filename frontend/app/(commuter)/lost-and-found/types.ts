@@ -13,15 +13,11 @@ export interface LostItem {
   id: string;
   itemName: string;
   description: string;
-  imageUrl: string;
   plateNumber: string;
   driverName: string;
   conductorName: string;
-  estimatedTimeLost: string; 
   category: Exclude<ItemCategory, "ALL">;
   datePosted: string;
-  /** All item photos (up to 3), thumbnail first. Optional so the static mock rows stay valid. */
-  photos?: { id: string; url: string }[];
   /** Last day this unclaimed item stays listed; null once it has a claim. */
   claimableUntil?: string | null;
   /** The commuter's own latest claim (backend status), from the browse + watchlist lists. */

@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useAnnouncements } from "@/contexts/announcements-context";
 import { useLostAndFound } from "./use-lost-and-found";
 import { categories } from "./data";
+import { ItemKindIcon, itemKindLabel } from "@/components/commuter/lost-and-found/item-kind";
 import LostItemCard from "@/components/commuter/lost-and-found/lost-item-card";
 import TripLedger, { TripLedgerSkeleton } from "@/components/commuter/lost-and-found/trip-ledger";
 import ProofPhotoPicker from "@/components/commuter/lost-and-found/proof-photo-picker";
@@ -16,7 +17,6 @@ import {
   AlertTriangle,
   Bookmark,
   BookmarkCheck,
-  BusFront,
   CalendarDays,
   CalendarX2,
   Check,
@@ -33,10 +33,8 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Tag,
-  UserRound,
   X,
   XCircle,
-  ZoomIn,
 } from "lucide-react";
 
 export default function LostAndFoundPage() {
@@ -49,7 +47,7 @@ export default function LostAndFoundPage() {
     showClaimModal, setShowClaimModal, itemToClaim, proofText, setProofText,
     proofImages, setProofImages,
     submitClaim, claimError, isSubmittingClaim,
-    displayItems, displayClaims, formatDate, getStatusBadge
+    displayItems, displayClaims, formatDate
   } = useLostAndFound();
   const { claimUpdatesUnreadCount, markClaimUpdatesRead } = useAnnouncements();
   // RubberSegment takes its colours as props (inline CSS variables), which
@@ -111,48 +109,17 @@ export default function LostAndFoundPage() {
         ? "Items you bookmarked"
         : "Track the status of items you claimed";
 
-  // Full-detail view — the card only shows a clamped description and a
-  // thumbnail; this surfaces the complete description and a larger photo.
+  // Full-detail view, opened from a card or a claim record.
   const [detailItem, setDetailItem] = useState<LostItem | null>(null);
-  const [detailPhotoIndex, setDetailPhotoIndex] = useState(0);
-  // Full-size photo viewer over the detail view; shares detailPhotoIndex so it
-  // opens on the photo being shown and the carousel follows what was viewed.
-  const [isPhotoViewerOpen, setIsPhotoViewerOpen] = useState(false);
-  const openDetails = (item: LostItem) => {
-    setDetailPhotoIndex(0);
-    setIsPhotoViewerOpen(false);
-    setDetailItem(item);
-  };
-  // All photos (up to 3); older rows without a photos list fall back to the cover image.
-  const detailPhotos = detailItem
-    ? detailItem.photos?.length
-      ? detailItem.photos
-      : detailItem.imageUrl
-        ? [{ id: "cover", url: detailItem.imageUrl }]
-        : []
-    : [];
-  const activeDetailPhoto = detailPhotos[detailPhotoIndex] ?? detailPhotos[0] ?? null;
   const detailDeadline = detailItem && (claims.get(detailItem.id)?.status ?? "NONE") === "NONE"
     ? getClaimDeadline(detailItem.claimableUntil)
     : null;
-  const stepDetailPhoto = (step: number) =>
-    setDetailPhotoIndex((index) => (index + step + detailPhotos.length) % detailPhotos.length);
   // Name of the item whose claim was just sent; drives the success modal.
   const [submittedClaimItem, setSubmittedClaimItem] = useState<string | null>(null);
   useEffect(() => {
     if (!detailItem && !showClaimModal && !claimToCancel && !submittedClaimItem) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      // Arrow keys page through the photos in the viewer.
-      if (isPhotoViewerOpen && detailPhotos.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-        stepDetailPhoto(event.key === "ArrowLeft" ? -1 : 1);
-        return;
-      }
       if (event.key !== "Escape") return;
-      // Innermost layer first: the photo viewer closes before the detail view.
-      if (isPhotoViewerOpen) {
-        setIsPhotoViewerOpen(false);
-        return;
-      }
       if (submittedClaimItem) {
         setSubmittedClaimItem(null);
         return;
@@ -168,9 +135,7 @@ export default function LostAndFoundPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-    // stepDetailPhoto only reads detailPhotos.length, which is listed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detailItem, showClaimModal, claimToCancel, isCancellingClaim, isSubmittingClaim, closeCancelClaimModal, setShowClaimModal, isPhotoViewerOpen, detailPhotos.length, submittedClaimItem]);
+  }, [detailItem, showClaimModal, claimToCancel, isCancellingClaim, isSubmittingClaim, closeCancelClaimModal, setShowClaimModal, submittedClaimItem]);
   const formatDateTime = (dateStr: string | null) => {
     if (!dateStr) return "Not yet";
     try {
@@ -433,7 +398,7 @@ export default function LostAndFoundPage() {
                     formatDateTime={formatDateTime}
                     onCancelClaim={requestCancelClaim}
                     onClaimAgain={openClaimModal}
-                    onOpenDetails={openDetails}
+                    onOpenDetails={setDetailItem}
                   />
                 ))}
               </div>
@@ -448,8 +413,7 @@ export default function LostAndFoundPage() {
                     onToggleWatchlist={toggleWatchlist}
                     onOpenClaimModal={openClaimModal}
                     onCancelClaim={requestCancelClaim}
-                    onOpenDetails={openDetails}
-                    getStatusBadge={getStatusBadge}
+                    onOpenDetails={setDetailItem}
                   />
                 )}
               />
@@ -513,199 +477,88 @@ export default function LostAndFoundPage() {
       {/* --- ITEM DETAIL MODAL --- */}
       {detailItem && (
         <div role="dialog" aria-modal="true" aria-labelledby="lf-detail-title" className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={() => setDetailItem(null)}>
-          <div className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-white/10 bg-[#071A2E] light:border-gray-200 light:bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            {/* Stacked as a flex column below lg, not a one-column grid: grid
-                row sizing doesn't reliably reserve the photo's aspect-ratio
-                height (its image is percentage-sized, which counts as zero in
-                the row's minimum), so the details row started at the top and
-                sat over the photo, swallowing taps on the carousel arrows and
-                thumbnails. In a flex column the photo keeps its height
-                (flex-shrink-0) and the details take the rest. */}
-            <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
-              <div className="relative aspect-[4/3] flex-shrink-0 bg-[#0A1E33] light:bg-gray-100 lg:aspect-auto lg:min-h-[520px]">
-                {activeDetailPhoto ? (
+          <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#1E3A5C] bg-[#071A2E] shadow-2xl light:border-gray-200 light:bg-white" onClick={(e) => e.stopPropagation()}>
+            <div className="flex flex-shrink-0 items-start gap-4 border-b border-[#1E3A5C] p-5 light:border-gray-200 sm:p-6">
+              <ItemKindIcon category={detailItem.category} className="h-10 w-10" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-white/60 light:text-gray-500">{itemKindLabel(detailItem.category)}</p>
+                <h2 id="lf-detail-title" className="mt-0.5 line-clamp-3 break-words text-xl font-bold leading-tight text-white light:text-gray-900">{detailItem.itemName}</h2>
+                <p className="mt-1.5 text-xs text-white/60 light:text-gray-500">Posted {formatDate(detailItem.datePosted)}</p>
+              </div>
+              <button autoFocus onClick={() => setDetailItem(null)} className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-[#1E3A5C] bg-[#13283F] text-white transition-colors hover:bg-[#1A3550] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA] light:border-gray-200 light:bg-white light:text-gray-700 light:hover:bg-gray-100" aria-label="Close item details">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Only this part scrolls, so the actions below stay reachable
+                however long the description is. */}
+            <div className="min-h-0 flex-1 overflow-y-auto sm:grid sm:grid-cols-[minmax(0,1fr)_15rem]">
+              <div className="space-y-5 p-5 sm:p-6">
+                <section aria-labelledby="lf-detail-description">
+                  <h3 id="lf-detail-description" className="text-sm font-semibold text-white light:text-gray-900">Description</h3>
+                  <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-6 text-white/75 light:text-gray-700">{detailItem.description || "No description available"}</p>
+                </section>
+
+                {detailDeadline && (
+                  <p className={`flex items-center gap-2 text-sm ${detailDeadline.isUrgent ? "font-bold text-white light:text-gray-900" : "font-medium text-white/75 light:text-gray-700"}`}>
+                    <CalendarDays className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                    Claim by {detailDeadline.dateLabel} &middot; {detailDeadline.label}
+                  </p>
+                )}
+
+                {/* `claims` holds only this commuter's own claims, so RELEASED
+                    means the item was already handed over to them, and a
+                    proof/handover reminder no longer applies. */}
+                {claims.get(detailItem.id)?.status !== "RELEASED" && (
+                  <div className="flex items-start gap-3 border-t border-[#1E3A5C] pt-5 light:border-gray-200">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-white/70 light:text-gray-500" aria-hidden="true" />
+                    <div>
+                      <p className="text-xs font-bold text-white light:text-gray-900">Claim reminder</p>
+                      <p className="mt-1 text-xs leading-5 text-white/70 light:text-gray-600">Submit specific proof only if this item is yours. Staff may ask for a valid ID during handover.</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Same "Found on" block as the trip list, with the rest of the trip. */}
+              <section aria-label="Where it was found" className="border-t border-[#1E3A5C] bg-[#0B1E33] p-5 light:border-gray-200 light:bg-gray-50 sm:border-l sm:border-t-0 sm:p-6">
+                <p className="text-xs font-medium text-white/60 light:text-gray-500">Found on</p>
+                <p className="mt-0.5 break-words text-lg font-bold leading-tight text-white light:text-gray-900">{detailItem.plateNumber || "Plate unavailable"}</p>
+                <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-1">
+                  <TripDetail label="Driver" value={detailItem.driverName || "Driver unavailable"} />
+                  <TripDetail label="Conductor" value={detailItem.conductorName || "Conductor unavailable"} />
+                </dl>
+              </section>
+            </div>
+
+            <div className="flex flex-shrink-0 items-center gap-3 border-t border-[#1E3A5C] p-5 light:border-gray-200 sm:px-6">
+              {(() => {
+                const status = claims.get(detailItem.id)?.status || "NONE";
+                if (status === "PENDING") {
+                  return <button onClick={() => requestCancelClaim(detailItem.id)} className="h-11 flex-1 rounded-lg border border-[#1E3A5C] bg-[#13283F] text-sm font-semibold text-white transition-colors hover:bg-[#1A3550] light:border-gray-200 light:bg-white light:text-gray-700 light:hover:bg-gray-100">Cancel Claim</button>;
+                }
+                if (status === "VALIDATED" || status === "RELEASED") {
+                  return (
+                    <div className="flex h-11 flex-1 items-center gap-2 text-sm font-semibold text-white light:text-gray-900">
+                      <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                      {status === "RELEASED" ? "Released" : "Validated"}
+                    </div>
+                  );
+                }
+                return (
                   <button
-                    type="button"
-                    onClick={() => setIsPhotoViewerOpen(true)}
-                    className="group/photo relative block h-full w-full cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#62A0EA]"
-                    aria-label="View full photo"
+                    onClick={() => { setDetailItem(null); openClaimModal(detailItem); }}
+                    className="h-11 flex-1 rounded-lg bg-[#1A5FB4] text-sm font-bold text-white transition-colors hover:bg-[#164A8F]"
                   >
-                    <img
-                      src={activeDetailPhoto.url}
-                      alt={detailPhotos.length > 1 ? `${detailItem.itemName}, photo ${detailPhotoIndex + 1} of ${detailPhotos.length}` : detailItem.itemName}
-                      className="h-full w-full object-cover"
-                    />
-                    <span className="pointer-events-none absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white opacity-0 transition-opacity group-hover/photo:opacity-100 group-focus-visible/photo:opacity-100">
-                      <ZoomIn className="h-4 w-4" aria-hidden="true" />
-                    </span>
+                    {status === "REJECTED" ? "Claim Again" : "Claim Item"}
                   </button>
-                ) : (
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/20 light:text-gray-400">
-                    <PackageSearch className="h-12 w-12" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wider">No photo yet</span>
-                  </div>
-                )}
-                <div className="pointer-events-none absolute left-0 top-0 p-4">
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-[#1E3A5C] bg-[#0B223A] px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
-                    <Tag className="h-3 w-3" />
-                    {detailItem.category}
-                  </span>
-                </div>
-                {detailPhotos.length > 1 && (
-                  <>
-                    <button type="button" onClick={() => stepDetailPhoto(-1)} className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white transition-colors hover:bg-black/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]" aria-label="Previous photo">
-                      <ChevronLeft className="h-4 w-4" />
-                    </button>
-                    <button type="button" onClick={() => stepDetailPhoto(1)} className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white transition-colors hover:bg-black/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]" aria-label="Next photo">
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </>
-                )}
-                {/* Pass-through so a click on the fade still opens the viewer;
-                    the thumbnails opt back in. */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-4 pt-16">
-                  <p className="text-xs font-semibold text-white/75">Posted {formatDate(detailItem.datePosted)}</p>
-                  {detailPhotos.length > 1 && (
-                    <div className="pointer-events-auto flex flex-shrink-0 gap-1.5">
-                      {detailPhotos.map((photo, index) => (
-                        <button
-                          key={photo.id}
-                          type="button"
-                          onClick={() => setDetailPhotoIndex(index)}
-                          aria-label={`Show photo ${index + 1}`}
-                          aria-current={index === detailPhotoIndex ? "true" : undefined}
-                          className={`h-11 w-11 overflow-hidden rounded-md border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA] ${
-                            index === detailPhotoIndex ? "border-[#62A0EA]" : "border-white/25 opacity-70 hover:opacity-100"
-                          }`}
-                        >
-                          <img src={photo.url} alt="" className="h-full w-full object-cover" />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Body scrolls independently of the footer, so the action row
-                  below stays reachable without hunting through a long
-                  description first — same header/body/footer split the
-                  claim modal already uses. */}
-              <div className="relative flex min-h-0 flex-1 flex-col">
-                {/* Close sits on the details side, outside the scrolling body,
-                    so it stays put however long the description is. */}
-                <button autoFocus onClick={() => setDetailItem(null)} className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-white/60 transition-colors hover:bg-white/10 hover:text-white light:border-gray-200 light:bg-white light:text-gray-600 light:hover:bg-gray-100 light:hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA] lg:right-5 lg:top-5" aria-label="Close item details">
-                  <X className="h-4 w-4" />
-                </button>
-                <div className="min-h-0 flex-1 overflow-y-auto p-5 lg:p-6">
-                  <div className="mb-5">
-                    <h2 id="lf-detail-title" className="pr-11 text-xl font-bold leading-tight text-white light:text-gray-900">{detailItem.itemName}</h2>
-                    {detailDeadline && (
-                      <p className={`mt-1.5 flex items-center gap-1.5 text-xs font-semibold ${detailDeadline.isUrgent ? "text-white light:text-gray-900" : "text-white/60 light:text-gray-500"}`}>
-                        <CalendarDays className="h-3.5 w-3.5" />
-                        Claim by {detailDeadline.dateLabel} &middot; {detailDeadline.label}
-                      </p>
-                    )}
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-white/75 light:text-gray-700">{detailItem.description}</p>
-                  </div>
-
-                  <div className="mb-5 grid grid-cols-2 gap-3">
-                    <DetailInfo icon={<IdCard className="h-4 w-4" />} label="Plate Number" value={detailItem.plateNumber || "Plate unavailable"} />
-                    <DetailInfo icon={<Clock3 className="h-4 w-4" />} label="Estimated Time" value={detailItem.estimatedTimeLost || "Time unavailable"} />
-                    <DetailInfo icon={<BusFront className="h-4 w-4" />} label="Driver" value={detailItem.driverName || "Driver unavailable"} />
-                    <DetailInfo icon={<UserRound className="h-4 w-4" />} label="Conductor" value={detailItem.conductorName || "Conductor unavailable"} />
-                  </div>
-
-                  {/* `claims` holds only this commuter's own claims, so RELEASED
-                      means the item was already handed over to them, and a
-                      proof/handover reminder no longer applies. */}
-                  {claims.get(detailItem.id)?.status !== "RELEASED" && (
-                    <div className="rounded-xl border border-[#1E3A5C] bg-[#0B223A] p-3 light:border-gray-200 light:bg-gray-50">
-                      <div className="flex items-start gap-3">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-white/70 light:text-gray-500" />
-                        <div>
-                          <p className="text-xs font-bold text-white light:text-gray-900">Claim reminder</p>
-                          <p className="mt-1 text-xs leading-5 text-white/70 light:text-gray-600">Submit specific proof only if this item is yours. Staff may ask for a valid ID during handover.</p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-shrink-0 items-center gap-3 border-t border-white/10 light:border-gray-200 p-5 lg:p-6">
-                  {(() => {
-                    const status = claims.get(detailItem.id)?.status || "NONE";
-                    if (status === "PENDING") {
-                      return <button onClick={() => requestCancelClaim(detailItem.id)} className="h-11 flex-1 rounded-xl border border-white/10 bg-white/5 text-sm font-semibold text-white/65 transition-colors hover:bg-white/10 hover:text-white light:border-gray-200 light:bg-white light:text-gray-600 light:hover:bg-gray-100 light:hover:text-gray-900">Cancel Claim</button>;
-                    }
-                    if (status === "VALIDATED" || status === "RELEASED") {
-                      return (
-                        <div className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 text-sm font-semibold text-emerald-300 light:text-emerald-700">
-                          <ShieldCheck className="h-4 w-4" />
-                          {status === "RELEASED" ? "Released" : "Validated"}
-                        </div>
-                      );
-                    }
-                    return (
-                      <button
-                        onClick={() => { setDetailItem(null); openClaimModal(detailItem); }}
-                        className="h-11 flex-1 rounded-xl bg-[#FF6D3A] text-sm font-bold text-white shadow-lg shadow-[#FF6D3A]/25 transition-colors hover:bg-[#e55a2b]"
-                      >
-                        {status === "REJECTED" ? "Claim Again" : "Claim Item"}
-                      </button>
-                    );
-                  })()}
-                  <button onClick={() => toggleWatchlist(detailItem.id)} className={`flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl border transition-colors ${watchlist.has(detailItem.id) ? "border-[#62A0EA]/35 bg-[#1A5FB4]/20 text-[#62A0EA] light:bg-[#1A5FB4]/10 light:text-[#1A5FB4]" : "border-white/10 bg-white/5 text-white/50 hover:bg-white/10 hover:text-white light:border-gray-200 light:bg-white light:text-gray-600 light:hover:bg-gray-100 light:hover:text-gray-900"}`} aria-label={watchlist.has(detailItem.id) ? "Remove bookmark" : "Bookmark item"}>
-                    <Bookmark className={`h-5 w-5 ${watchlist.has(detailItem.id) ? "fill-current" : ""}`} />
-                  </button>
-                </div>
-              </div>
+                );
+              })()}
+              <button onClick={() => toggleWatchlist(detailItem.id)} aria-pressed={watchlist.has(detailItem.id)} className={`flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg border transition-colors ${watchlist.has(detailItem.id) ? "border-[#1A5FB4] bg-[#1A5FB4] text-white hover:bg-[#164A8F]" : "border-[#1E3A5C] bg-[#13283F] text-white hover:bg-[#1A3550] light:border-gray-200 light:bg-white light:text-gray-700 light:hover:bg-gray-100"}`} aria-label={watchlist.has(detailItem.id) ? "Remove bookmark" : "Bookmark item"}>
+                <Bookmark className={`h-5 w-5 ${watchlist.has(detailItem.id) ? "fill-current" : ""}`} />
+              </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* --- FULL PHOTO VIEWER --- */}
-      {/* Above the detail view (z-[110] vs z-[100]); shows the whole photo
-          uncropped. Same pattern as the admin ID lightbox, plus paging for
-          items with several photos. */}
-      {detailItem && isPhotoViewerOpen && activeDetailPhoto && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${detailItem.itemName} photo viewer`}
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/95 p-4 sm:p-12"
-          onClick={() => setIsPhotoViewerOpen(false)}
-        >
-          <button
-            type="button"
-            autoFocus
-            onClick={() => setIsPhotoViewerOpen(false)}
-            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-white/70 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]"
-            aria-label="Close photo viewer"
-          >
-            <X className="h-5 w-5" />
-          </button>
-
-          <img
-            src={activeDetailPhoto.url}
-            alt={detailPhotos.length > 1 ? `${detailItem.itemName}, photo ${detailPhotoIndex + 1} of ${detailPhotos.length}` : detailItem.itemName}
-            className="max-h-full max-w-full rounded-md object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
-
-          {detailPhotos.length > 1 && (
-            <>
-              <button type="button" onClick={(e) => { e.stopPropagation(); stepDetailPhoto(-1); }} className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white transition-colors hover:bg-black/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA] sm:left-5" aria-label="Previous photo">
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-              <button type="button" onClick={(e) => { e.stopPropagation(); stepDetailPhoto(1); }} className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white transition-colors hover:bg-black/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA] sm:right-5" aria-label="Next photo">
-                <ChevronRight className="h-5 w-5" />
-              </button>
-              <p aria-live="polite" className="pointer-events-none absolute inset-x-0 bottom-5 text-center text-xs font-semibold tabular-nums text-white/70">
-                {detailPhotoIndex + 1} / {detailPhotos.length}
-              </p>
-            </>
-          )}
         </div>
       )}
 
@@ -730,12 +583,7 @@ export default function LostAndFoundPage() {
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5">
-              <div className="rounded-xl border border-white/8 bg-white/[0.04] p-3 light:border-gray-200 light:bg-gray-50">
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <DetailInfo icon={<Tag className="h-4 w-4" />} label="Category" value={itemToClaim.category} />
-                  <DetailInfo icon={<Clock3 className="h-4 w-4" />} label="Estimated Time" value={itemToClaim.estimatedTimeLost || "Time unavailable"} />
-                </div>
-              </div>
+              <DetailInfo icon={<Tag className="h-4 w-4" />} label="Category" value={itemToClaim.category} />
 
               <div>
                 <label className="mb-2 block text-sm font-semibold text-white/75 light:text-gray-700">Proof of Ownership <span className="text-red-400 light:text-red-600">*</span></label>
@@ -993,6 +841,15 @@ function DetailInfo({ icon, label, value }: { icon: ReactNode; label: string; va
   );
 }
 
+function TripDetail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-white/60 light:text-gray-500">{label}</dt>
+      <dd className="mt-0.5 break-words text-sm font-semibold text-white light:text-gray-900">{value}</dd>
+    </div>
+  );
+}
+
 function ClaimRecordCard({
   claim,
   formatDateTime,
@@ -1054,123 +911,108 @@ function ClaimRecordCard({
 
   return (
     <article className="rounded-xl border border-white/10 bg-[#071A2E] light:border-gray-200 light:bg-white p-4 sm:p-5">
-      <div className="flex flex-col gap-4 sm:flex-row sm:gap-5">
+      <div className="flex items-start gap-3">
+        <ItemKindIcon category={item?.category} className="h-8 w-8" />
+        <div className="min-w-0">
+          <h3 className="truncate text-base font-bold leading-tight text-white light:text-gray-900">{item?.itemName ?? "Deleted item"}</h3>
+          <p className="mt-1 text-xs text-white/60 light:text-gray-500">{item ? `${itemKindLabel(item.category)} · ${item.plateNumber || "Plate unavailable"}` : "This item record is no longer available"}</p>
+        </div>
+      </div>
+
+      {/* The current state, once: coloured text instead of a badge plus a
+          tinted panel that repeated the same word. */}
+      <div className="mt-4 border-t border-white/[0.06] light:border-gray-200 pt-4">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+          <p className={`flex items-center gap-2 text-sm font-bold ${statusMeta.accentClass}`}>
+            {statusMeta.icon}
+            {statusMeta.title}
+          </p>
+          <p className="text-xs tabular-nums text-white/45 light:text-gray-500">{statusMeta.dateValue}</p>
+        </div>
+        <p className="mt-1.5 max-w-[65ch] text-sm leading-6 text-white/70 light:text-gray-600">{statusMeta.summary}</p>
+      </div>
+
+      {/* Where/when to collect, set by staff at approval. Shown only while
+          the item is waiting for pickup; after release it's history. */}
+      {claim.status === "VALIDATED" && claim.pickupLocation && (
+        <section aria-label="Pickup schedule" className="mt-4 border-t border-white/[0.06] light:border-gray-200 pt-4">
+          <dl className="grid gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-white/45 light:text-gray-500">Pick up at</dt>
+              <dd className="mt-1 break-words text-sm font-semibold text-white light:text-gray-900">{claim.pickupLocation}</dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-white/45 light:text-gray-500">When</dt>
+              <dd className="mt-1 text-sm font-semibold tabular-nums text-white light:text-gray-900">{formatDateTime(claim.pickupAt)}</dd>
+            </div>
+          </dl>
+          {claim.pickupReminder && (
+            <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-amber-200/90 light:text-amber-800">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-amber-300 light:text-amber-600" aria-hidden="true" />
+              {claim.pickupReminder}
+            </p>
+          )}
+        </section>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] light:border-gray-200 pt-3">
         <button
           type="button"
-          disabled={!item}
-          onClick={() => item && onOpenDetails(item)}
-          aria-label={item ? `View details for ${item.itemName}` : undefined}
-          className="h-20 w-20 flex-shrink-0 overflow-hidden rounded-lg border border-white/[0.06] bg-[#0A1E33] light:border-gray-200 light:bg-gray-100 text-left disabled:cursor-default focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]"
+          onClick={() => setIsTimelineOpen((current) => !current)}
+          className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-1.5 text-xs font-semibold text-white/65 transition-colors hover:text-white light:text-gray-600 light:hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]"
+          aria-expanded={isTimelineOpen}
         >
-          {item?.imageUrl ? (
-            <img src={item.imageUrl} alt={item.itemName} loading="lazy" decoding="async" className="h-full w-full object-cover" />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-white/20 light:text-gray-400">
-              <PackageSearch className="h-7 w-7" />
-            </div>
-          )}
+          Claim history
+          <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform motion-reduce:transition-none ${isTimelineOpen ? "rotate-180" : ""}`} />
         </button>
 
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-base font-bold leading-tight text-white light:text-gray-900">{item?.itemName ?? "Deleted item"}</h3>
-          <p className="mt-1 text-xs text-white/50 light:text-gray-500">{item ? `${item.category} · ${item.plateNumber}` : "This item record is no longer available"}</p>
-
-          {/* The current state, once: coloured text instead of a badge plus a
-              tinted panel that repeated the same word. */}
-          <div className="mt-4 border-t border-white/[0.06] light:border-gray-200 pt-4">
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-              <p className={`flex items-center gap-2 text-sm font-bold ${statusMeta.accentClass}`}>
-                {statusMeta.icon}
-                {statusMeta.title}
-              </p>
-              <p className="text-xs tabular-nums text-white/45 light:text-gray-500">{statusMeta.dateValue}</p>
-            </div>
-            <p className="mt-1.5 max-w-[65ch] text-sm leading-6 text-white/70 light:text-gray-600">{statusMeta.summary}</p>
-          </div>
-
-          {/* Where/when to collect, set by staff at approval. Shown only while
-              the item is waiting for pickup; after release it's history. */}
-          {claim.status === "VALIDATED" && claim.pickupLocation && (
-            <section aria-label="Pickup schedule" className="mt-4 border-t border-white/[0.06] light:border-gray-200 pt-4">
-              <dl className="grid gap-3 sm:grid-cols-2">
-                <div className="min-w-0">
-                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-white/45 light:text-gray-500">Pick up at</dt>
-                  <dd className="mt-1 break-words text-sm font-semibold text-white light:text-gray-900">{claim.pickupLocation}</dd>
-                </div>
-                <div className="min-w-0">
-                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-white/45 light:text-gray-500">When</dt>
-                  <dd className="mt-1 text-sm font-semibold tabular-nums text-white light:text-gray-900">{formatDateTime(claim.pickupAt)}</dd>
-                </div>
-              </dl>
-              {claim.pickupReminder && (
-                <p className="mt-3 flex items-start gap-2 text-xs leading-5 text-amber-200/90 light:text-amber-800">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-amber-300 light:text-amber-600" aria-hidden="true" />
-                  {claim.pickupReminder}
-                </p>
-              )}
-            </section>
-          )}
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] light:border-gray-200 pt-3">
-            <button
-              type="button"
-              onClick={() => setIsTimelineOpen((current) => !current)}
-              className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-1.5 text-xs font-semibold text-white/65 transition-colors hover:text-white light:text-gray-600 light:hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]"
-              aria-expanded={isTimelineOpen}
-            >
-              Claim history
-              <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform motion-reduce:transition-none ${isTimelineOpen ? "rotate-180" : ""}`} />
+        <div className="flex flex-wrap gap-2">
+          {item && (
+            <button onClick={() => onOpenDetails(item)} className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/75 transition-colors hover:bg-white/5 hover:text-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-100 light:hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]">
+              View Details
             </button>
-
-            <div className="flex flex-wrap gap-2">
-              {item && (
-                <button onClick={() => onOpenDetails(item)} className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/75 transition-colors hover:bg-white/5 hover:text-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-100 light:hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]">
-                  View Details
-                </button>
-              )}
-              {claim.status === "PENDING" && item && (
-                <button onClick={() => onCancelClaim(item.id)} className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/75 transition-colors hover:bg-white/5 hover:text-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-100 light:hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]">
-                  Cancel Claim
-                </button>
-              )}
-              {claim.status === "REJECTED" && item && (
-                <button onClick={() => onClaimAgain(item)} className="rounded-lg bg-[#FF6D3A] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#e55a2b] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]">
-                  Claim Again
-                </button>
-              )}
-            </div>
-          </div>
-
-          {isTimelineOpen && (
-            <div className="mt-3">
-              <ol>
-                {timelineSteps.map((step, index) => {
-                  const isLast = index === timelineSteps.length - 1;
-                  return (
-                    <li key={step.key} className="grid grid-cols-[0.75rem_minmax(0,1fr)] gap-3">
-                      <div className="flex flex-col items-center" aria-hidden="true">
-                        <span className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${step.dotClass}`} />
-                        {!isLast && <span className="mt-1.5 w-px flex-1 bg-white/10 light:bg-gray-200" />}
-                      </div>
-                      <div className={isLast ? "" : "pb-4"}>
-                        <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-                          <p className="text-sm font-semibold text-white light:text-gray-900">{step.label}</p>
-                          <p className="text-xs tabular-nums text-white/45 light:text-gray-500">{formatDateTime(step.date)}</p>
-                        </div>
-                        <p className="mt-0.5 text-xs leading-5 text-white/60 light:text-gray-500">{step.detail}</p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-              <div className="mt-4 border-t border-white/[0.06] light:border-gray-200 pt-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-white/45 light:text-gray-500">Proof of ownership</p>
-                <p className="mt-1 whitespace-pre-line break-words text-sm leading-6 text-white/80 light:text-gray-700">{claim.proof || "No proof text"}</p>
-              </div>
-            </div>
+          )}
+          {claim.status === "PENDING" && item && (
+            <button onClick={() => onCancelClaim(item.id)} className="rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-white/75 transition-colors hover:bg-white/5 hover:text-white light:border-gray-200 light:text-gray-700 light:hover:bg-gray-100 light:hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]">
+              Cancel Claim
+            </button>
+          )}
+          {claim.status === "REJECTED" && item && (
+            <button onClick={() => onClaimAgain(item)} className="rounded-lg bg-[#1A5FB4] px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-[#164A8F] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#62A0EA]">
+              Claim Again
+            </button>
           )}
         </div>
       </div>
+
+      {isTimelineOpen && (
+        <div className="mt-3">
+          <ol>
+            {timelineSteps.map((step, index) => {
+              const isLast = index === timelineSteps.length - 1;
+              return (
+                <li key={step.key} className="grid grid-cols-[0.75rem_minmax(0,1fr)] gap-3">
+                  <div className="flex flex-col items-center" aria-hidden="true">
+                    <span className={`mt-1.5 h-2 w-2 flex-shrink-0 rounded-full ${step.dotClass}`} />
+                    {!isLast && <span className="mt-1.5 w-px flex-1 bg-white/10 light:bg-gray-200" />}
+                  </div>
+                  <div className={isLast ? "" : "pb-4"}>
+                    <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
+                      <p className="text-sm font-semibold text-white light:text-gray-900">{step.label}</p>
+                      <p className="text-xs tabular-nums text-white/45 light:text-gray-500">{formatDateTime(step.date)}</p>
+                    </div>
+                    <p className="mt-0.5 text-xs leading-5 text-white/60 light:text-gray-500">{step.detail}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="mt-4 border-t border-white/[0.06] light:border-gray-200 pt-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-white/45 light:text-gray-500">Proof of ownership</p>
+            <p className="mt-1 whitespace-pre-line break-words text-sm leading-6 text-white/80 light:text-gray-700">{claim.proof || "No proof text"}</p>
+          </div>
+        </div>
+      )}
     </article>
   );
 }

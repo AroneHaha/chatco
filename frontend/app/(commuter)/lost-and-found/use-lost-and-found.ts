@@ -464,16 +464,6 @@ export function useLostAndFound() {
     try { return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); }
     catch { return dateStr; }
   };
-  const getStatusBadge = (status: ClaimStatus) => {
-    switch (status) {
-      case "PENDING": return "bg-amber-500/20 text-amber-400 border-amber-500/30 light:text-amber-700";
-      case "VALIDATED": return "bg-emerald-500/20 text-emerald-400 border-emerald-500/30 light:text-emerald-700";
-      case "REJECTED": return "bg-red-500/20 text-red-400 border-red-500/30 light:text-red-700";
-      case "RELEASED": return "bg-[#62A0EA]/20 text-[#8CB9F0] border-[#62A0EA]/30 light:text-[#1A5FB4]";
-      default: return "";
-    }
-  };
-
   return {
     activeTab, handleTabChange, activeCategories, handleCategoryToggle, claimFilter, handleClaimFilterChange, searchQuery, handleSearch,
     dateWindow, handleDateWindowChange, clearDateWindow, timeRange, handleTimeRangeChange,
@@ -484,7 +474,7 @@ export function useLostAndFound() {
     showClaimModal, setShowClaimModal, itemToClaim, proofText, setProofText,
     proofImages, setProofImages,
     submitClaim, claimError, isSubmittingClaim,
-    displayItems, displayClaims, formatDate, getStatusBadge,
+    displayItems, displayClaims, formatDate,
   };
 }
 
@@ -504,14 +494,11 @@ function mapServiceItemToViewModel(item: LostFoundItem): LostItem {
     id: item.id,
     itemName: item.itemName,
     description: item.description,
-    imageUrl: item.imageUrl,
     plateNumber: item.plateNumber,
     driverName: item.driverName,
     conductorName: item.conductorName,
-    estimatedTimeLost: item.estimatedTimeLost,
     category: (item.category || "OTHER") as LostItem["category"],
     datePosted: item.datePosted,
-    photos: item.photos,
     claimableUntil: item.claimableUntil,
     myClaim: item.myClaim,
   };

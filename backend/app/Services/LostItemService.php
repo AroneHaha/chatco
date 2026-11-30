@@ -103,13 +103,16 @@ class LostItemService
      * Paginated browse list for any authenticated role.
      * Filters: status, category, search (item_name/description/vehicle crew).
      * Eager-loads vehicle. Does NOT expose claimant info (privacy); a
-     * commuter $viewer only gets their own claim on each item (`my_claim`).
+     * commuter $viewer only gets their own claim on each item (`my_claim`)
+     * and never its photos.
      */
     public function listItems(array $filters, int $perPage = 15, ?User $viewer = null): LengthAwarePaginator
     {
         $visibleStatuses = [self::ITEM_AVAILABLE, self::ITEM_CLAIMED];
 
-        $query = LostItem::with(['vehicle', 'photos'])
+        $isCommuter = (bool) $viewer?->isCommuter();
+
+        $query = LostItem::with($isCommuter ? ['vehicle'] : ['vehicle', 'photos'])
             // Expired items are archived, not deleted — they stay visible to
             // admins under a dedicated filter, but drop out of the commuter
             // browse list entirely (nothing to claim, nothing to see).
@@ -133,6 +136,9 @@ class LostItemService
 
         $page = $query->paginate($perPage);
 
+        if ($isCommuter) {
+            $page->getCollection()->each(fn (LostItem $item) => $item->hidePhotos());
+        }
         if ($viewer?->commuterProfile) {
             $this->attachMyClaims($page->getCollection(), $viewer->commuterProfile->id);
         }
@@ -488,7 +494,11 @@ class LostItemService
                     $item->id,
                 );
 
-                return $claim->load(['item', 'photos']);
+                // photos here are the commuter's own proof photos, not the item's.
+                $claim->load(['item', 'photos']);
+                $claim->item->hidePhotos();
+
+                return $claim;
             });
         } catch (\Throwable $e) {
             foreach ($imageUrls as $url) {
@@ -579,8 +589,7 @@ class LostItemService
             throw LostFoundException::notFound('Commuter profile');
         }
 
-        // item.photos: the detail modal's carousel needs every photo, not just the cover.
-        $query = Claim::with(['item.vehicle', 'item.photos'])
+        $query = Claim::with('item.vehicle')
             ->where('claimant_id', $profile->id)
             ->orderByDesc('created_at');
 
@@ -603,7 +612,10 @@ class LostItemService
             $query->whereHas('item', fn ($itemQuery) => $this->applySearchFilter($itemQuery, $search));
         }
 
-        return $query->paginate($perPage);
+        $page = $query->paginate($perPage);
+        $page->getCollection()->each(fn (Claim $claim) => $claim->item?->hidePhotos());
+
+        return $page;
     }
 
     /**
@@ -718,8 +730,7 @@ class LostItemService
             throw LostFoundException::notFound('Commuter profile');
         }
 
-        // item.photos: the detail modal's carousel needs every photo, not just the cover.
-        $page = LostItemWatchlist::with(['item.vehicle', 'item.photos'])
+        $page = LostItemWatchlist::with('item.vehicle')
             ->where('commuter_id', $profile->id)
             ->whereHas('item', function ($query) use ($visibleStatuses, $date, $search, $range, $category, $posted) {
                 $query->whereIn('status', $visibleStatuses);
@@ -738,7 +749,9 @@ class LostItemService
             ->orderByDesc('created_at')
             ->paginate($perPage);
 
-        $this->attachMyClaims($page->getCollection()->pluck('item')->filter(), $profile->id);
+        $items = $page->getCollection()->pluck('item')->filter();
+        $items->each(fn (LostItem $item) => $item->hidePhotos());
+        $this->attachMyClaims($items, $profile->id);
 
         return $page;
     }

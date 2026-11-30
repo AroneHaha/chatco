@@ -89,7 +89,7 @@ export default function TripLedger({ items, renderItem }: { items: LostItem[]; r
                 {/* Phones: one swipeable row per jeep. Wider screens: a wrapping grid. */}
                 <ul className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-2.5 overflow-x-auto px-4 pb-1 md:scroll-px-0 [scrollbar-width:none] md:mx-0 md:grid md:snap-none md:grid-cols-3 md:gap-3 md:overflow-visible md:px-0 md:pb-0 [&::-webkit-scrollbar]:hidden">
                   {trip.items.map(item => (
-                    <li key={item.id} className="w-[44%] flex-shrink-0 snap-start sm:w-[31%] md:w-auto">
+                    <li key={item.id} className="w-[72%] flex-shrink-0 snap-start sm:w-[44%] md:w-auto">
                       {renderItem(item)}
                     </li>
                   ))}
@@ -156,12 +156,11 @@ export function TripLedgerSkeleton() {
               </div>
               <div className="flex gap-2.5 overflow-hidden md:grid md:grid-cols-3 md:gap-3">
                 {Array.from({ length: tiles }).map((_, i) => (
-                  <div key={i} className="w-[44%] flex-shrink-0 overflow-hidden rounded-lg border border-white/8 bg-[#0B1E33] light:border-gray-200 light:bg-white sm:w-[31%] md:w-auto">
-                    <div className="aspect-[4/3] animate-pulse bg-white/5 light:bg-gray-100 motion-reduce:animate-none" />
-                    <div className="space-y-2 px-3 pb-3 pt-2.5">
-                      <div className="flex justify-between"><div className="h-2.5 w-12 rounded bg-white/[0.05] light:bg-gray-100" /><div className="h-2.5 w-14 rounded bg-white/[0.05] light:bg-gray-100" /></div>
-                      <div className="h-3.5 w-4/5 rounded bg-white/[0.07] light:bg-gray-200" />
-                      <div className="h-3 w-1/2 rounded bg-white/[0.05] light:bg-gray-100" />
+                  <div key={i} className="w-[72%] flex-shrink-0 overflow-hidden rounded-lg border border-white/8 bg-[#0B1E33] light:border-gray-200 light:bg-white sm:w-[44%] md:w-auto">
+                    <div className="p-4">
+                      <div className="flex items-start justify-between"><div className="h-8 w-8 rounded bg-white/[0.07] light:bg-gray-200" /><div className="h-3 w-16 rounded bg-white/[0.05] light:bg-gray-100" /></div>
+                      <div className="mt-4 h-3 w-14 rounded bg-white/[0.05] light:bg-gray-100" />
+                      <div className="mt-2 h-4 w-4/5 rounded bg-white/[0.07] light:bg-gray-200" />
                     </div>
                     <div className="mx-3 border-t border-dashed border-white/10 light:border-gray-200" />
                     <div className="flex gap-2 p-3">
