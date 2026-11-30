@@ -36,8 +36,10 @@ class HailService
     ) {}
 
     /**
-     * Every unit whose radius covers the commuter gets its own copy of the
-     * hail, so each of those conductors sees the pickup point. The unit the
+     * Every unit running the commuter's route whose radius covers them gets
+     * its own copy of the hail, so only those conductors see the pickup
+     * point. The route is checked only here: a later switch by the conductor
+     * leaves open hails and the accept cooldown alone. The unit the
      * commuter picked must pass; the others are added only when they pass the
      * same checks. Returns the picked unit's copy.
      */
@@ -46,6 +48,7 @@ class HailService
         string $vehicleId,
         float $commuterLat,
         float $commuterLng,
+        string $tripDirection,
     ): Hail {
         if (! $commuter->isCommuter()) {
             abort(403, 'Forbidden');
@@ -55,7 +58,7 @@ class HailService
         // locked checks below are authoritative. Sorted so concurrent hails
         // covering the same units lock rows in the same order.
         $vehicleIds = $this->locationService->getAllActiveLocations()
-            ->filter(fn ($row) => GeoHelper::haversineMeters(
+            ->filter(fn ($row) => $row->trip_direction === $tripDirection && GeoHelper::haversineMeters(
                 $commuterLat,
                 $commuterLng,
                 (float) $row->lat,
@@ -67,7 +70,7 @@ class HailService
             ->sort()
             ->values();
 
-        return DB::transaction(function () use ($commuter, $vehicleId, $vehicleIds, $commuterLat, $commuterLng) {
+        return DB::transaction(function () use ($commuter, $vehicleId, $vehicleIds, $commuterLat, $commuterLng, $tripDirection) {
             // Serializes a commuter's hail creation attempts without a global lock.
             User::query()->whereKey($commuter->id)->lockForUpdate()->firstOrFail();
             // A PENDING row past expires_at is dead even if no sweep marked it
@@ -98,6 +101,9 @@ class HailService
             foreach ($vehicleIds as $id) {
                 try {
                     $distance = $this->hailableDistance($shifts->get($id), $locations->get($id), $commuterLat, $commuterLng, $routes);
+                    if ($shifts->get($id)->trip_direction !== $tripDirection) {
+                        abort(422, 'This unit is going the other way.');
+                    }
                 } catch (HttpException|OutsideRadiusException $e) {
                     // The picked unit keeps its exact refusal; other units are extras.
                     if ($id === $vehicleId) {

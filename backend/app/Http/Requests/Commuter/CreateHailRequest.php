@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Commuter;
 
+use App\Models\ShiftLog;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
@@ -28,6 +29,7 @@ class CreateHailRequest extends FormRequest
             'vehicle_id'   => 'required|uuid|exists:vehicles,id',
             'commuter_lat' => 'required|numeric|between:-90,90',
             'commuter_lng' => 'required|numeric|between:-180,180',
+            'trip_direction' => ['required', 'string', 'in:'.ShiftLog::TRIP_FORWARD.','.ShiftLog::TRIP_REVERSE],
         ];
     }
 
@@ -40,6 +42,8 @@ class CreateHailRequest extends FormRequest
             'commuter_lat.between'  => 'Latitude must be between -90 and 90',
             'commuter_lng.required' => 'Commuter longitude is required',
             'commuter_lng.between'  => 'Longitude must be between -180 and 180',
+            'trip_direction.required' => 'Route is required',
+            'trip_direction.in' => 'Route is invalid',
         ];
     }
 }

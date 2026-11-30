@@ -134,6 +134,7 @@ export function useCommuterTracking(): CommuterTrackingResult {
         lat: v.lat,
         lng: v.lng,
         capacityStatus: toGeoCapacity(v.capacity_status ?? v.vehicle_capacity_status),
+        tripDirection: toTripDirection(v.trip_direction),
         speed: v.speed ?? 0,
         lastUpdated: new Date(v.updated_at),
       })),

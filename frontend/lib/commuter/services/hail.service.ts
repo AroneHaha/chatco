@@ -24,6 +24,7 @@
 import { api, ApiError, NetworkError } from "@/lib/api/client";
 import { COMMUTER_API } from "@/lib/commuter/endpoints";
 import type { CommuterHailData, HailStatus } from "@/lib/commuter/types";
+import type { TripDirection } from "@/lib/shared/map/trip-direction";
 
 export type { CommuterHailData };
 
@@ -145,10 +146,12 @@ export function isHailCooldownError(body: unknown): body is HailCooldownError {
  *   - Duplicate pending hail check (409 if one already exists)
  *   - Vehicle active shift check (422 if vehicle not on duty)
  *   - 1KM radius rule via GeoHelper::haversineMeters() (422 outside_radius)
+ *   - Same-route rule (422 if the vehicle is going the other way)
  *
  * @param vehicleId  UUID of the target vehicle
  * @param lat        Commuter's current latitude (degrees, -90 to 90)
  * @param lng        Commuter's current longitude (degrees, -180 to 180)
+ * @param tripDirection  The commuter's route; only units running it get the hail
  *
  * @throws {ApiError} with status=422 and body=OutsideRadiusError if > 1KM
  * @throws {ApiError} with status=422 if validation fails (bad lat/lng, missing vehicle)
@@ -160,7 +163,8 @@ export function isHailCooldownError(body: unknown): body is HailCooldownError {
 export async function createHail(
   vehicleId: string,
   lat: number,
-  lng: number
+  lng: number,
+  tripDirection: TripDirection
 ): Promise<CommuterHailData> {
   const response = await api.post<ApiResponse<RawHail>>(
     COMMUTER_API.tracking.hail,
@@ -168,6 +172,7 @@ export async function createHail(
       vehicle_id: vehicleId,
       commuter_lat: lat,
       commuter_lng: lng,
+      trip_direction: tripDirection,
     }
   );
 

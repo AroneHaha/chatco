@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useEffectEvent, useRef, type ReactNode } from "react";
+import { Fragment, useState, useCallback, useEffect, useEffectEvent, useMemo, useRef, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { CheckCircle2, Info } from "lucide-react";
 import type { NearbyVehicle, GpsStatus } from "@/lib/shared/geo/nearby-detector";
@@ -16,6 +16,10 @@ import { playHailAcceptedSound } from "@/lib/shared/geo/proximity-notification";
 
 import PaymentHistoryModal from "@/components/commuter/modals/payment-history-modal";
 import ShareRideModal from "@/components/commuter/modals/share-ride-modal";
+import HailRouteConfirmModal from "@/components/commuter/modals/hail-route-confirm-modal";
+import { TripDirectionButton } from "@/components/conductor/dashboard/trip-direction-button";
+import TripDirectionModal from "@/components/conductor/modals/trip-direction-modal";
+import { toTripDirection, tripTerminals, type TripDirection } from "@/lib/shared/map/trip-direction";
 
 const CommuterMap = dynamic(
   () => import("@/components/commuter/commuter-map/commuter-map"),
@@ -35,6 +39,7 @@ const HAIL_DURATION_MS = 3 * 60 * 1000;
 const REMINDER_INTERVAL_MS = 4000;
 // How long the hail button must be held before a hail is sent.
 const HAIL_HOLD_MS = 600;
+const ROUTE_STORAGE_KEY = "chatco:commuter-route";
 
 /**
  * HailService refuses with abort(422, reason) — a bare `{ message }` such as
@@ -59,6 +64,14 @@ interface AcceptedHail {
   endsAt: number;
 }
 
+function readSavedRoute(): TripDirection {
+  try {
+    return toTripDirection(window.localStorage.getItem(ROUTE_STORAGE_KEY));
+  } catch {
+    return "FORWARD";
+  }
+}
+
 const formatCountdown = (ms: number) => {
   const left = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
@@ -70,6 +83,20 @@ export default function CommuterHome() {
   const [showScan, setShowScan] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showShareRide, setShowShareRide] = useState(false);
+  const [showRoute, setShowRoute] = useState(false);
+  // Safe to read storage here: RequireRole only renders this page in the browser.
+  const [commuterRoute, setCommuterRoute] = useState(readSavedRoute);
+  const routeDestination = tripTerminals(commuterRoute)[1];
+  const saveRoute = async (next: TripDirection) => {
+    // A hail can be restored while this popup is already open.
+    if (routeLocked) throw new Error("You can't change your route during an active hail.");
+    setCommuterRoute(next);
+    try {
+      window.localStorage.setItem(ROUTE_STORAGE_KEY, next);
+    } catch {
+      /* storage blocked: the choice still applies until the page closes */
+    }
+  };
 
   const [isHailing, setIsHailing] = useState(false);
   // When the active hail times out (its server expires_at), so a hail restored
@@ -82,6 +109,12 @@ export default function CommuterHome() {
   // last error to surface in the UI.
   const [activeHailId, setActiveHailId] = useState<string | null>(null);
   const [hailPending, setHailPending] = useState(false);
+  const routeLocked = isHailing || hailPending;
+  const [confirmingHail, setConfirmingHail] = useState(false);
+  // Units on the commuter's route when the hail was sent. They keep it open
+  // even if their conductor switches route afterwards. Null when unknown: a
+  // restored hail names only one of the units that got it.
+  const [hailUnitIds, setHailUnitIds] = useState<string[] | null>(null);
   const [hailError, setHailError] = useState<string | null>(null);
   // Accept → cooldown. releasedUnit names the unit when the cooldown ended
   // early because it can no longer pick the commuter up.
@@ -96,9 +129,15 @@ export default function CommuterHome() {
   const [gpsStatus, setGpsStatus] = useState<GpsStatus>("loading");
   const [commuterLocation, setCommuterLocation] = useState<[number, number] | null>(null);
 
-  // canHail requires BOTH: GPS available AND commuter within conductor radius
-  const canHail = gpsStatus === "available" && nearbyVehicles.length > 0;
-  const nearestVehicle = canHail ? nearbyVehicles[0] : null;
+  // canHail requires GPS plus a unit on the commuter's route whose radius
+  // covers them. nearbyVehicles (both directions) still drives the cooldown.
+  const hailableVehicles = useMemo(
+    () => nearbyVehicles.filter((v) => v.tripDirection === commuterRoute),
+    [nearbyVehicles, commuterRoute]
+  );
+  const canHail = gpsStatus === "available" && hailableVehicles.length > 0;
+  const nearestVehicle = canHail ? hailableVehicles[0] : null;
+  const onlyOtherRoute = gpsStatus === "available" && !canHail && nearbyVehicles.length > 0;
 
   const handleNearbyVehiclesChange = useCallback(
     (vehicles: NearbyVehicle[], status: GpsStatus, location: [number, number] | null) => {
@@ -185,9 +224,11 @@ export default function CommuterHome() {
       const hail = await createHail(
         nearestVehicle.id,
         commuterLocation[0],
-        commuterLocation[1]
+        commuterLocation[1],
+        commuterRoute
       );
       setActiveHailId(hail.id);
+      setHailUnitIds(hailableVehicles.map((v) => v.id));
       const serverEnd = Date.parse(hail.expiresAt);
       setHailEndsAt(Number.isFinite(serverEnd) ? serverEnd : Date.now() + HAIL_DURATION_MS);
       setIsHailing(true);
@@ -221,24 +262,37 @@ export default function CommuterHome() {
     } finally {
       setHailPending(false);
     }
-  }, [canHail, nearestVehicle, commuterLocation, vibrate, playBeep]);
+  }, [canHail, nearestVehicle, hailableVehicles, commuterLocation, commuterRoute, vibrate, playBeep]);
 
-  const handleHailToggle = useCallback(() => {
-    if (hailPending) return;
-    if (isHailing) {
-      void stopHail();
-    } else {
-      void startHail();
+  const handleCancelHail = useCallback(() => {
+    if (!hailPending) void stopHail();
+  }, [hailPending, stopHail]);
+
+  const confirmHail = () => {
+    setConfirmingHail(false);
+    // Things can change while the question is open: a hail restored or
+    // accepted, or the last unit on this route leaving.
+    if (isHailing || hailPending || inCooldown) return;
+    if (!canHail) {
+      setHailError(
+        gpsStatus === "available"
+          ? "No unit on your route is available to hail right now."
+          : "Your location is unavailable. Turn it on and try again."
+      );
+      return;
     }
-  }, [hailPending, isHailing, stopHail, startHail]);
+    primeAudio();
+    void startHail();
+  };
 
   // Sending a hail takes a press-and-hold (HAIL_HOLD_MS) so a pocket tap or a
   // brush against the screen can't send one; releasing early cancels it.
+  // A completed hold asks the commuter to confirm their route first.
   // Cancelling an active hail stays a single tap. The fill overlays on the
   // hail buttons use duration-600 to match.
-  const hailHold = useHoldToConfirm(() => { void startHail(); }, canHail && !isHailing && !hailPending && !inCooldown, HAIL_HOLD_MS);
+  const hailHold = useHoldToConfirm(() => setConfirmingHail(true), canHail && !isHailing && !hailPending && !inCooldown, HAIL_HOLD_MS);
   const hailButtonProps = isHailing
-    ? { onClick: handleHailToggle }
+    ? { onClick: handleCancelHail }
     : {
         ...hailHold.handlers,
         onPointerUp: () => {
@@ -274,18 +328,21 @@ export default function CommuterHome() {
     };
   }, [isHailing, hailEndsAt, vibrate, playBeep, stopHail]);
 
-  // Auto-stop the hail if the commuter leaves EVERY conductor's radius.
-  // `nearbyVehicles` is the within-radius set, so an empty list (while GPS is
-  // available) means no unit can reach us anymore — cancel the hail so we don't
+  // Auto-stop the hail if the commuter leaves the radius of EVERY unit on
+  // their route. `nearbyVehicles` is the within-radius set, so no match (while
+  // GPS is available) means no unit can reach us anymore — cancel the hail so we don't
   // keep buzzing a conductor who's driven off. We only act on a confirmed
   // "available but empty" reading; a transient GPS drop won't trigger it (the
   // 3-minute TTL still covers that case).
+  const hailUnitInRange = nearbyVehicles.some(
+    (v) => hailUnitIds === null || v.tripDirection === commuterRoute || hailUnitIds.includes(v.id)
+  );
   useEffect(() => {
-    if (isHailing && gpsStatus === "available" && nearbyVehicles.length === 0) {
-      setHailError("Hail stopped — you moved out of range of all nearby units.");
+    if (isHailing && gpsStatus === "available" && !hailUnitInRange) {
+      setHailError("Hail stopped — no unit on your route is in range anymore.");
       void stopHail();
     }
-  }, [isHailing, gpsStatus, nearbyVehicles.length, stopHail]);
+  }, [isHailing, gpsStatus, hailUnitInRange, stopHail]);
 
   // ─── Accept → cooldown ──────────────────────────────────────────────
   // The accepting unit can no longer pick the commuter up: let them hail
@@ -346,6 +403,7 @@ export default function CommuterHome() {
       onHailStatusEvent(hail, true);
     } else if (hail.status === "PENDING") {
       setActiveHailId(hail.hail_id);
+      setHailUnitIds(null);
       setHailEndsAt(endsAt);
       setIsHailing(true);
     }
@@ -410,6 +468,7 @@ export default function CommuterHome() {
   const hailHintReason = isHailing || inCooldown ? null
     : gpsStatus === "denied" ? "denied"
     : gpsStatus === "unavailable" ? "unavailable"
+    : onlyOtherRoute ? "other-route"
     : gpsStatus === "available" && !canHail ? "out-of-range"
     : null;
 
@@ -451,7 +510,7 @@ export default function CommuterHome() {
             </div>
           )}
 
-          {gpsStatus === "available" && <NearbyUnitsCard vehicles={nearbyVehicles} />}
+          {gpsStatus === "available" && <NearbyUnitsCard vehicles={hailableVehicles} />}
 
     </>
   );
@@ -533,7 +592,7 @@ export default function CommuterHome() {
             )}
           </button>
           <span className="block text-center text-[10px] font-extrabold text-white mt-2 drop-shadow-lg uppercase tracking-wider">
-            {hailPending ? (isHailing ? "Cancelling…" : "Sending…") : isHailing ? "Cancel" : inCooldown ? "Accepted" : canHail ? hailIdleLabel : gpsStatus === "loading" ? "Locating..." : gpsStatus === "denied" || gpsStatus === "unavailable" ? "No GPS" : "Too Far"}
+            {hailPending ? (isHailing ? "Cancelling…" : "Sending…") : isHailing ? "Cancel" : inCooldown ? "Accepted" : canHail ? hailIdleLabel : gpsStatus === "loading" ? "Locating..." : gpsStatus === "denied" || gpsStatus === "unavailable" ? "No GPS" : onlyOtherRoute ? "Other Route" : "Too Far"}
           </span>
           {hailHintReason && <HailRangeHint reason={hailHintReason} placement="above" className="-top-1 -right-1" />}
         </div>
@@ -560,7 +619,7 @@ export default function CommuterHome() {
             </div>
           )}
 
-          {gpsStatus === "available" && <NearbyUnitsCard vehicles={nearbyVehicles} className="mb-3" />}
+          {gpsStatus === "available" && <NearbyUnitsCard vehicles={hailableVehicles} className="mb-3" />}
 
           {hailError && (
             <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-3 mb-3">
@@ -613,13 +672,14 @@ export default function CommuterHome() {
             </div>
           </div>
 
-          <div className="grid mt-4">
+          <div className="grid grid-cols-2 gap-3 mt-4">
             <button onClick={shareRideAction.action} className="flex items-center justify-center gap-2 py-2.5 rounded-xl transition-colors bg-white/5 hover:bg-white/10 border border-white/10 light:bg-white light:hover:bg-gray-50 light:border-gray-100 light:shadow-[0_2px_10px_rgba(15,23,42,0.08)]">
               <svg className="w-4 h-4 text-blue-300 light:text-[#1A5FB4]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d={shareRideAction.iconPath} />
               </svg>
               <span className="text-xs font-semibold text-white/70 light:text-gray-700">{shareRideAction.label}</span>
             </button>
+            <TripDirectionButton destination={routeDestination} onClick={() => setShowRoute(true)} disabled={routeLocked} className="py-2.5 text-xs" />
           </div>
         </div>
       </div>
@@ -677,14 +737,19 @@ export default function CommuterHome() {
             <h3 className="text-xs font-semibold text-white/30 light:text-gray-400 uppercase tracking-wider mb-2">Quick Actions</h3>
             <div className="grid grid-cols-2 gap-3">
               {desktopActions.map((action) => (
-                <button key={action.label} onClick={action.action} className="flex items-center justify-center gap-2 py-2.5 rounded-xl transition-colors bg-white/5 hover:bg-white/10 border border-white/10 light:bg-gray-50 light:hover:bg-gray-100 light:border-gray-200">
-                  <svg className="w-4 h-4 text-blue-300 light:text-[#1A5FB4]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d={action.iconPath} />
-                  </svg>
-                  <span className="text-xs font-semibold text-white/70 light:text-gray-700 whitespace-nowrap">
-                    {action.label}
-                  </span>
-                </button>
+                <Fragment key={action.label}>
+                  <button onClick={action.action} className="last:col-span-2 flex items-center justify-center gap-2 py-2.5 rounded-xl transition-colors bg-white/5 hover:bg-white/10 border border-white/10 light:bg-gray-50 light:hover:bg-gray-100 light:border-gray-200">
+                    <svg className="w-4 h-4 text-blue-300 light:text-[#1A5FB4]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d={action.iconPath} />
+                    </svg>
+                    <span className="text-xs font-semibold text-white/70 light:text-gray-700 whitespace-nowrap">
+                      {action.label}
+                    </span>
+                  </button>
+                  {action === shareRideAction && (
+                    <TripDirectionButton destination={routeDestination} onClick={() => setShowRoute(true)} disabled={routeLocked} className="py-2.5 text-xs" />
+                  )}
+                </Fragment>
               ))}
             </div>
           </div>
@@ -735,7 +800,7 @@ export default function CommuterHome() {
                     <path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
                     <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1 1 15 0Z" />
                   </svg>{" "}
-                  {gpsStatus === "loading" ? "Locating..." : gpsStatus === "denied" || gpsStatus === "unavailable" ? "No GPS Access" : canHail ? hailIdleLabel : "Outside Service Radius"}
+                  {gpsStatus === "loading" ? "Locating..." : gpsStatus === "denied" || gpsStatus === "unavailable" ? "No GPS Access" : canHail ? hailIdleLabel : onlyOtherRoute ? "No Unit on Your Route" : "Outside Service Radius"}
                 </>
               )}
             </span>
@@ -795,16 +860,20 @@ export default function CommuterHome() {
             {/* 1fr (not grid-cols-2's minmax(0,1fr)) so both columns grow to the wider label instead of squeezing it. */}
             <div className="grid grid-cols-[1fr_1fr] gap-1.5">
               {desktopActions.map((action) => (
-                <button
-                  key={action.label}
-                  onClick={action.action}
-                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer border bg-white/5 hover:bg-white/10 border-white/10 light:bg-gray-50 light:hover:bg-gray-100 light:border-gray-200 text-white/70 light:text-gray-700"
-                >
-                  <svg className="w-3.5 h-3.5 text-blue-300 light:text-[#1A5FB4]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d={action.iconPath} />
-                  </svg>
-                  {action.label}
-                </button>
+                <Fragment key={action.label}>
+                  <button
+                    onClick={action.action}
+                    className="last:col-span-2 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer border bg-white/5 hover:bg-white/10 border-white/10 light:bg-gray-50 light:hover:bg-gray-100 light:border-gray-200 text-white/70 light:text-gray-700"
+                  >
+                    <svg className="w-3.5 h-3.5 text-blue-300 light:text-[#1A5FB4]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d={action.iconPath} />
+                    </svg>
+                    {action.label}
+                  </button>
+                  {action === shareRideAction && (
+                    <TripDirectionButton destination={routeDestination} onClick={() => setShowRoute(true)} disabled={routeLocked} className="px-3 py-1.5 text-xs" />
+                  )}
+                </Fragment>
               ))}
             </div>
           </div>
@@ -853,7 +922,7 @@ export default function CommuterHome() {
                       <path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
                       <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1 1 15 0Z" />
                     </svg>
-                    {gpsStatus === "loading" ? "Locating..." : gpsStatus === "denied" || gpsStatus === "unavailable" ? "No GPS Access" : canHail ? hailIdleLabel : "Outside Service Radius"}
+                    {gpsStatus === "loading" ? "Locating..." : gpsStatus === "denied" || gpsStatus === "unavailable" ? "No GPS Access" : canHail ? hailIdleLabel : onlyOtherRoute ? "No Unit on Your Route" : "Outside Service Radius"}
                   </>
                 )}
               </span>
@@ -879,6 +948,21 @@ export default function CommuterHome() {
       )}
       {showHistory && (
         <PaymentHistoryModal onClose={() => setShowHistory(false)} />
+      )}
+      {confirmingHail && (
+        <HailRouteConfirmModal
+          route={commuterRoute}
+          onCancel={() => setConfirmingHail(false)}
+          onConfirm={confirmHail}
+        />
+      )}
+      {showRoute && (
+        <TripDirectionModal
+          direction={commuterRoute}
+          onClose={() => setShowRoute(false)}
+          onSave={saveRoute}
+          subject="Your route"
+        />
       )}
       {showShareRide && (
         <ShareRideModal

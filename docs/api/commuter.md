@@ -380,7 +380,7 @@ Stops sharing by deactivating every active link for this commuter. The public pa
 
 ## Hailing (Pick Me Up)
 
-A hail tells the conductor of one specific jeepney that the commuter is waiting.
+A hail tells every eligible on-duty conductor within 1 km on the commuter's route that the commuter is waiting. Conductors going the other way never receive the hail or the commuter's location.
 
 **Lifecycle**
 
@@ -412,6 +412,7 @@ See [README](README.md#realtime-pusher). The conductor side of the flow (list, a
 | `vehicle_id` | Required UUID of an existing vehicle |
 | `commuter_lat` | Required, -90 to 90 |
 | `commuter_lng` | Required, -180 to 180 |
+| `trip_direction` | Required. The commuter's route: `FORWARD` (Calumpit → Meycauayan) or `REVERSE` (Meycauayan → Calumpit) |
 
 **Server checks, in order.** The first failure wins:
 
@@ -420,6 +421,9 @@ See [README](README.md#realtime-pusher). The conductor side of the flow (list, a
 3. **The vehicle has a GPS fix** from this shift that is under 10 minutes old.
 4. **The commuter is within 1,000 m of the vehicle** (Haversine distance, `GeoHelper::HAIL_RADIUS_M`).
 5. **The commuter is within 1,000 m of the active route line,** when the route has published geometry.
+6. **The vehicle's trip direction matches `trip_direction`.** This is checked only when the hail is created. If the conductor switches later, open hails and the accept cooldown are unaffected.
+
+Other units in range get their own copy of the hail only if they pass checks 2-6.
 
 **201 Created.** The Hail model, with `commuter` (a User) and `vehicle` loaded:
 
@@ -456,6 +460,7 @@ Decimals come back as strings. Model timestamps use Laravel's default UTC format
 | 422 | B | `Vehicle is offline` (no update for 5 minutes; the unit is also hidden from `GET /vehicles/locations`) |
 | 422 | **custom** | `{"error": "outside_radius", "distance_m": 1534.2}`. **No envelope.** Branch on `error`. |
 | 422 | B | `Pickup point is outside the active route coverage.` |
+| 422 | B | `This unit is going the other way.` |
 | 422 | A | Validation (`errors.vehicle_id`, …) |
 
 ### DELETE /commuter/hail/{id}
