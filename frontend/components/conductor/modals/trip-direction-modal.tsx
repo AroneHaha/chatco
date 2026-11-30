@@ -53,11 +53,13 @@ function DirectionSlider({ value, onChange }: { value: TripDirection; onChange: 
 interface TripDirectionModalProps {
   direction: TripDirection;
   onClose: () => void;
-  /** Saves on the server; rejects with a message to show. */
+  /** Saves the choice; rejects with a message to show. */
   onSave: (direction: TripDirection) => Promise<void>;
+  /** What the confirm step says is changing. */
+  subject?: string;
 }
 
-export default function TripDirectionModal({ direction, onClose, onSave }: TripDirectionModalProps) {
+export default function TripDirectionModal({ direction, onClose, onSave, subject = "The unit" }: TripDirectionModalProps) {
   const [draft, setDraft] = useState(direction);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -134,7 +136,7 @@ export default function TripDirectionModal({ direction, onClose, onSave }: TripD
           >
             <h3 id="trip-direction-confirm-title" className="text-lg font-bold text-white light:text-gray-900">Change trip direction?</h3>
             <p className="mt-1 text-sm leading-relaxed text-white/55 light:text-gray-500">
-              The unit will be set to {from} → {to}.
+              {subject} will be set to {from} → {to}.
             </p>
             {saveError && (
               <p role="alert" className="mt-3 rounded-lg bg-red-950/90 px-3 py-2 text-xs text-red-300 light:bg-red-50 light:text-red-700">

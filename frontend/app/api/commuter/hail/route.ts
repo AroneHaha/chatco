@@ -10,8 +10,8 @@ import { API_V1, proxyToLaravel } from "@/lib/commuter/server/proxy";
  *
  * REQUEST
  * -------
- * The browser sends `{ vehicle_id, commuter_lat, commuter_lng }`, which is
- * exactly what Laravel's `CreateHailRequest` validates. We parse it here only
+ * The browser sends `{ vehicle_id, commuter_lat, commuter_lng,
+ * trip_direction }`, which is exactly what Laravel's `CreateHailRequest` validates. We parse it here only
  * to fail fast on a malformed payload before spending a backend round-trip;
  * Laravel remains the source of truth for full validation.
  *
@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
     vehicle_id?: unknown;
     commuter_lat?: unknown;
     commuter_lng?: unknown;
+    trip_direction?: unknown;
   };
 
   try {
@@ -42,7 +43,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: "Invalid request body." }, { status: 400 });
   }
 
-  const { vehicle_id, commuter_lat, commuter_lng } = body;
+  const { vehicle_id, commuter_lat, commuter_lng, trip_direction } = body;
 
   // `commuter_lat`/`commuter_lng` can legitimately be 0 (equator / prime
   // meridian), so test for a finite number rather than truthiness.
@@ -50,16 +51,17 @@ export async function POST(request: NextRequest) {
     typeof vehicle_id !== "string" ||
     vehicle_id.trim() === "" ||
     !Number.isFinite(commuter_lat as number) ||
-    !Number.isFinite(commuter_lng as number)
+    !Number.isFinite(commuter_lng as number) ||
+    (trip_direction !== "FORWARD" && trip_direction !== "REVERSE")
   ) {
     return NextResponse.json(
-      { message: "vehicle_id, commuter_lat, and commuter_lng are required." },
+      { message: "vehicle_id, commuter_lat, commuter_lng, and a valid trip_direction are required." },
       { status: 422 }
     );
   }
 
   return proxyToLaravel(request, `${API_V1}/commuter/hail`, {
     method: "POST",
-    body: JSON.stringify({ vehicle_id, commuter_lat, commuter_lng }),
+    body: JSON.stringify({ vehicle_id, commuter_lat, commuter_lng, trip_direction }),
   });
 }

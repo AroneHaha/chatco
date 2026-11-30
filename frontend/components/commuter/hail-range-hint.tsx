@@ -8,6 +8,10 @@ const HAIL_HINT_COPY = {
     title: "Outside service radius",
     message: "Move within 1 km of a conductor unit to see ETA and hail. Vehicle locations are still visible on the map.",
   },
+  "other-route": {
+    title: "No unit on your route",
+    message: "Units within 1 km are going the other way. Wait for one on your route, or switch your route if you picked the wrong one.",
+  },
   denied: {
     title: "Location access denied",
     message: "Allow location access for CHATCO in your browser settings and turn on your device's location services to see ETA and hail.",
@@ -19,8 +23,9 @@ const HAIL_HINT_COPY = {
 };
 
 /**
- * The "?" on the hail button explains unavailable location access or why
- * the commuter is outside every unit's service radius.
+ * The "?" on the hail button explains unavailable location access, why the
+ * commuter is outside every unit's service radius, or that the units in
+ * range are going the other way.
  *
  * Hover shows it on pointer devices (Tailwind's `hover:` only applies where
  * hover exists); a tap toggles it on touch screens, where there is no hover.

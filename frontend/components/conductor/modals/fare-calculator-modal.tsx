@@ -41,12 +41,15 @@ import { useConductorConnectivity } from "@/app/(conductor)/hooks/use-conductor-
 import { usePopoverModal, useBackdropDismiss } from "@/components/conductor/modals/use-popover-modal";
 import { PopoverTail } from "@/components/conductor/modals/popover-tail";
 import { useCommuterTheme } from "@/contexts/commuter-theme-context";
+import type { TripDirection } from "@/lib/shared/map/trip-direction";
 
 interface FareCalcModalProps {
   isOpen: boolean;
   onClose: () => void;
   shiftId?: string;
   routeId?: string;
+  /** Orders the location list only; fares go by each location's point number. */
+  tripDirection: TripDirection;
   conductorName?: string;
   unitNumber?: string;
   driverName?: string;
@@ -83,7 +86,7 @@ function selectedPointName(point: PointArea, subPoint: string | null): string {
   return subPoint ? `${point.name} · ${subPoint}` : point.name;
 }
 
-export default function FareCalcModal({ isOpen, onClose, shiftId, routeId, conductorName, unitNumber, driverName, blockedReason = null, onShowHistory }: FareCalcModalProps) {
+export default function FareCalcModal({ isOpen, onClose, shiftId, routeId, tripDirection, conductorName, unitNumber, driverName, blockedReason = null, onShowHistory }: FareCalcModalProps) {
   const isOnline = useConductorConnectivity();
   const [step, setStep] = useState<Step>("method");
   // Open/close timing + xl:+ popover anchoring (measures ConductorDock's
@@ -343,6 +346,8 @@ export default function FareCalcModal({ isOpen, onClose, shiftId, routeId, condu
           )
       )
     : pointAreas;
+  // The list follows the trip: Calumpit first, or the Meycauayan end first on the return.
+  const orderedPoints = tripDirection === "REVERSE" ? [...filteredPoints].reverse() : filteredPoints;
 
   // ─── Save CASH/VOUCHER transaction to backend ───
   // Used for Cash + Voucher payments. GCash payments are created server-side
@@ -1277,7 +1282,7 @@ export default function FareCalcModal({ isOpen, onClose, shiftId, routeId, condu
 
           {/* ── Barangay List (fills remaining space) ── */}
           <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-3 overscroll-contain">
-            {filteredPoints.map((point) => {
+            {orderedPoints.map((point) => {
               const isPickup = pickupPoint?.pointNumber === point.pointNumber;
               const isDropoff = dropoffPoint?.pointNumber === point.pointNumber;
               const isSelected = isPickup || isDropoff;

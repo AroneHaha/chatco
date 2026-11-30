@@ -69,7 +69,7 @@ Paginated browse, open to any signed-in role.
 | `per_page` | Default 15, clamped to 1–50 |
 | `page` | |
 
-**200 OK.** A Laravel paginator (README format 1) of LostItem models, each with `vehicle` and `photos` (ordered by `position`, 0 is the thumbnail) loaded:
+**200 OK.** A Laravel paginator (README format 1) of LostItem models, each with `vehicle` loaded. **Commuters never receive `image_url` or `photos`** (see [item photos](#item-photos)). Other roles also get `photos`, ordered by `position` (0 is the thumbnail). Example for a non-commuter:
 
 ```json
 {
@@ -92,13 +92,17 @@ Paginated browse, open to any signed-in role.
 
 No claim or claimant data is included here — see [Privacy](#error-mapping) below.
 
+### Item photos
+
+Photos uploaded by an admin are left out of every Lost & Found response to a commuter: browse, item detail, saved items, own claims and the response to a new claim. Seeing the item would let anyone describe it as their own. A claim's own `photos` (the commuter's proof of ownership) are separate and still returned when the claim is submitted.
+
 ## GET /lost-found/{itemId}
 
 Item detail, any signed-in role.
 
 - **Limiter:** commuter-read (60/min)
 
-**200 OK.** The LostItem with `vehicle`, `photos` and `closedBy` loaded. Available for **every** status, not just `AVAILABLE`/`CLAIMED` — a commuter who claimed an item can still open it after it moves to `APPROVED` or `CLOSED`.
+**200 OK.** The LostItem with `vehicle`, `photos` and `closedBy` loaded (no `image_url` or `photos` for commuters). Available for **every** status, not just `AVAILABLE`/`CLAIMED` — a commuter who claimed an item can still open it after it moves to `APPROVED` or `CLOSED`.
 
 > **Privacy.** This endpoint deliberately never loads `claims` or `releasedTo`. Both relate to `CommuterProfile`, which has no hidden-field list, so loading them here would leak another commuter's contact details, email and claim proof to anyone who can guess or discover the item ID. Only the admin-only paths (`listForAdmin`, `claimsForItem`, phase 5) load claim and claimant detail.
 
@@ -128,7 +132,7 @@ Submit a claim. **COMMUTER only.**
 2. The caller must have a commuter profile.
 3. The commuter must have fewer than 3 `REJECTED` claims on this item.
 
-**201 Created.** The Claim with `item` loaded, `status: "PENDING"`:
+**201 Created.** The Claim with `item` loaded (without its photos), `status: "PENDING"`:
 
 ```json
 {

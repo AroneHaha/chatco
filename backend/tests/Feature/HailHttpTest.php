@@ -173,6 +173,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat + 0.0045, // ~500m north
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ]);
 
         $response->assertCreated();
@@ -189,6 +190,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat + 0.0045, // ~500m north
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])
             ->assertStatus(422)
             ->assertJsonPath('message', 'Vehicle is offline');
@@ -205,6 +207,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat + 0.0045, // ~500m north
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])
             ->assertStatus(422)
             ->assertJsonPath('message', 'Vehicle is currently on break')
@@ -241,6 +244,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])->assertCreated();
 
         $this->deleteJson('/api/v1/commuter/hail/'.$created->json('data.id'))
@@ -261,6 +265,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])->assertCreated();
         $id = $created->json('data.id');
         $this->assertDatabaseHas('hails', ['id' => $id, 'status' => 'PENDING']);
@@ -277,6 +282,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat + 0.0135, // ~1500m north
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ]);
 
         $response->assertStatus(422);
@@ -293,6 +299,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])
             ->assertStatus(422)
             ->assertJsonPath('message', 'Pickup point is outside the active route coverage.');
@@ -305,6 +312,7 @@ class HailHttpTest extends TestCase
             $this->vehicle->id,
             $this->vehicleLat + 0.0045,
             $this->vehicleLng,
+            ShiftLog::TRIP_FORWARD,
         );
 
         $response = $this->actingAs($this->commuter, 'sanctum')
@@ -325,6 +333,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat + 0.0045,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])->assertCreated()
             ->assertJsonPath('data.vehicle_id', $this->vehicle->id);
 
@@ -340,10 +349,93 @@ class HailHttpTest extends TestCase
         $this->assertSame(2, Hail::where('status', HailStatus::CANCELLED)->count());
     }
 
+    public function test_hail_never_reaches_a_unit_going_the_other_way(): void
+    {
+        $sameWay = $this->addOnDutyUnit('TEST-002', $this->vehicleLat, $this->vehicleLng);
+        $otherWay = $this->addOnDutyUnit('TEST-003', $this->vehicleLat, $this->vehicleLng, tripDirection: ShiftLog::TRIP_REVERSE);
+
+        $this->actingAs($this->commuter, 'sanctum')
+            ->postJson('/api/v1/commuter/hail', $this->hailPayload('FORWARD'))
+            ->assertCreated();
+
+        $this->assertEqualsCanonicalizing(
+            [$this->vehicle->id, $sameWay->id],
+            Hail::pluck('vehicle_id')->all(),
+        );
+        $this->assertSame(0, Hail::where('vehicle_id', $otherWay->id)->count());
+
+        // Nothing on that conductor's map, even after a refresh.
+        $this->actingAs(User::where('email', 'test-003@test.com')->firstOrFail(), 'sanctum')
+            ->getJson('/api/v1/conductor/hails')->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_hailing_a_unit_going_the_other_way_is_refused_even_beside_it(): void
+    {
+        // Matches the commuter's route, but a refused hail must not reach it either.
+        $this->addOnDutyUnit('TEST-002', $this->vehicleLat, $this->vehicleLng, tripDirection: ShiftLog::TRIP_REVERSE);
+
+        $this->actingAs($this->commuter, 'sanctum')
+            ->postJson('/api/v1/commuter/hail', $this->hailPayload('REVERSE'))
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'This unit is going the other way.')
+            ->assertJsonMissingPath('errors');
+
+        $this->assertSame(0, Hail::count());
+    }
+
+    public function test_reverse_commuter_can_hail_a_reverse_unit(): void
+    {
+        $this->shift->update(['trip_direction' => ShiftLog::TRIP_REVERSE]);
+
+        $this->actingAs($this->commuter, 'sanctum')
+            ->postJson('/api/v1/commuter/hail', $this->hailPayload('REVERSE'))
+            ->assertCreated();
+    }
+
+    public function test_hail_requires_a_valid_route(): void
+    {
+        $payload = $this->hailPayload('FORWARD');
+        unset($payload['trip_direction']);
+
+        $this->actingAs($this->commuter, 'sanctum')
+            ->postJson('/api/v1/commuter/hail', $payload)
+            ->assertStatus(422)->assertJsonPath('errors.trip_direction.0', 'Route is required');
+
+        $this->postJson('/api/v1/commuter/hail', $this->hailPayload('SIDEWAYS'))
+            ->assertStatus(422)->assertJsonPath('errors.trip_direction.0', 'Route is invalid');
+
+        $this->assertSame(0, Hail::count());
+    }
+
+    public function test_conductor_route_switch_keeps_open_hail_and_accept_cooldown(): void
+    {
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
+        $this->shift->update(['trip_direction' => ShiftLog::TRIP_REVERSE]);
+
+        $this->actingAs($this->conductor, 'sanctum')
+            ->postJson("/api/v1/conductor/hails/{$hail->id}/accept")
+            ->assertOk();
+
+        $this->actingAs($this->commuter, 'sanctum')
+            ->postJson('/api/v1/commuter/hail', $this->hailPayload('FORWARD'))
+            ->assertStatus(409)->assertJsonPath('error', 'hail_cooldown');
+    }
+
+    /** A hail for the test vehicle from right beside it. */
+    private function hailPayload(string $tripDirection): array
+    {
+        return [
+            'vehicle_id' => $this->vehicle->id,
+            'commuter_lat' => $this->vehicleLat,
+            'commuter_lng' => $this->vehicleLng,
+            'trip_direction' => $tripDirection,
+        ];
+    }
+
     public function test_cancel_still_clears_other_units_when_picked_units_copy_already_closed(): void
     {
         $other = $this->addOnDutyUnit('TEST-002', $this->vehicleLat + 0.0045, $this->vehicleLng);
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
         // e.g. the picked unit ended its shift, which cancels only its own copy.
         $hail->update(['status' => HailStatus::CANCELLED]);
 
@@ -357,7 +449,7 @@ class HailHttpTest extends TestCase
     public function test_cancelling_another_commuters_hail_leaves_own_hails_untouched(): void
     {
         $intruder = User::create(['email' => 'other@test.com', 'password' => bcrypt('password'), 'role' => UserRole::COMMUTER]);
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
 
         $this->actingAs($intruder, 'sanctum')
             ->deleteJson("/api/v1/commuter/hail/{$hail->id}")
@@ -366,7 +458,7 @@ class HailHttpTest extends TestCase
         $this->assertDatabaseHas('hails', ['id' => $hail->id, 'status' => 'PENDING']);
     }
 
-    private function addOnDutyUnit(string $unitNumber, float $lat, float $lng, bool $onBreak = false): Vehicle
+    private function addOnDutyUnit(string $unitNumber, float $lat, float $lng, bool $onBreak = false, string $tripDirection = ShiftLog::TRIP_FORWARD): Vehicle
     {
         $conductor = User::create(['email' => strtolower($unitNumber).'@test.com', 'password' => bcrypt('password'), 'role' => UserRole::CONDUCTOR]);
         ConductorProfile::create([
@@ -411,6 +503,7 @@ class HailHttpTest extends TestCase
             'is_active' => true,
             'status' => 'ACTIVE',
             'is_on_break' => $onBreak,
+            'trip_direction' => $tripDirection,
         ]);
         $vehicle->update(['active_shift_id' => $shift->shift_id]);
         VehicleLocation::create([
@@ -432,6 +525,7 @@ class HailHttpTest extends TestCase
             $this->vehicle->id,
             $this->vehicleLat + 0.0045,
             $this->vehicleLng,
+            ShiftLog::TRIP_FORWARD,
         );
 
         $response = $this->actingAs($this->conductor, 'sanctum')
@@ -451,6 +545,7 @@ class HailHttpTest extends TestCase
             $this->vehicle->id,
             $this->vehicleLat + 0.0045,
             $this->vehicleLng,
+            ShiftLog::TRIP_FORWARD,
         );
 
         $response = $this->actingAs($this->conductor, 'sanctum')
@@ -463,7 +558,7 @@ class HailHttpTest extends TestCase
     public function test_accept_cancels_other_units_copies_and_keeps_pin_for_two_minutes(): void
     {
         $other = $this->addOnDutyUnit('TEST-002', $this->vehicleLat + 0.0045, $this->vehicleLng);
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
 
         $this->actingAs($this->conductor, 'sanctum')
             ->postJson("/api/v1/conductor/hails/{$hail->id}/accept")
@@ -488,7 +583,7 @@ class HailHttpTest extends TestCase
     public function test_second_unit_cannot_accept_after_another_accepted(): void
     {
         $other = $this->addOnDutyUnit('TEST-002', $this->vehicleLat + 0.0045, $this->vehicleLng);
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
         $otherCopy = Hail::where('vehicle_id', $other->id)->firstOrFail();
 
         app(HailService::class)->acceptHail($this->conductor, $hail->id);
@@ -500,7 +595,7 @@ class HailHttpTest extends TestCase
 
     public function test_commuter_cannot_hail_again_while_accepting_unit_can_still_pick_up(): void
     {
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
         app(HailService::class)->acceptHail($this->conductor, $hail->id);
 
         $this->actingAs($this->commuter, 'sanctum')
@@ -508,6 +603,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])
             ->assertStatus(409)
             ->assertJsonPath('error', 'hail_cooldown')
@@ -521,13 +617,14 @@ class HailHttpTest extends TestCase
             'vehicle_id' => $this->vehicle->id,
             'commuter_lat' => $this->vehicleLat,
             'commuter_lng' => $this->vehicleLng,
+            'trip_direction' => 'FORWARD',
         ])->assertCreated();
     }
 
     public function test_cooldown_ends_early_when_accepting_unit_drives_out_of_range(): void
     {
         $other = $this->addOnDutyUnit('TEST-002', $this->vehicleLat + 0.0045, $this->vehicleLng);
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
         app(HailService::class)->acceptHail($this->conductor, $hail->id);
 
         // The accepting unit drove past: now ~2km from the commuter.
@@ -538,6 +635,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $other->id,
                 'commuter_lat' => $this->vehicleLat,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])->assertCreated();
 
         // Its pin is hidden at once instead of staying for the rest of the hold.
@@ -548,7 +646,7 @@ class HailHttpTest extends TestCase
     public function test_cooldown_ends_early_when_accepting_unit_goes_on_break(): void
     {
         $other = $this->addOnDutyUnit('TEST-002', $this->vehicleLat + 0.0045, $this->vehicleLng);
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
         app(HailService::class)->acceptHail($this->conductor, $hail->id);
 
         $this->shift->update(['is_on_break' => true, 'break_started_at' => now()]);
@@ -558,12 +656,13 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $other->id,
                 'commuter_lat' => $this->vehicleLat,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])->assertCreated();
     }
 
     public function test_expired_pending_hail_does_not_block_a_new_one_without_the_sweep(): void
     {
-        app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
 
         // Past the 3-minute TTL, never marked EXPIRED (no scheduler).
         $this->travel(4)->minutes();
@@ -574,12 +673,13 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ])->assertCreated();
     }
 
     public function test_commuter_active_hail_restores_pending_then_accepted_state(): void
     {
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
 
         $this->actingAs($this->commuter, 'sanctum')
             ->getJson('/api/v1/commuter/hails/active')
@@ -601,7 +701,7 @@ class HailHttpTest extends TestCase
 
     public function test_accept_broadcasts_unit_and_end_time_to_commuter_without_coordinates(): void
     {
-        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng);
+        $hail = app(HailService::class)->createHail($this->commuter, $this->vehicle->id, $this->vehicleLat, $this->vehicleLng, ShiftLog::TRIP_FORWARD);
         $accepted = app(HailService::class)->acceptHail($this->conductor, $hail->id);
 
         $payload = (new \App\Events\HailStatusChanged($accepted))->broadcastWith();
@@ -621,6 +721,7 @@ class HailHttpTest extends TestCase
             $this->vehicle->id,
             $this->vehicleLat + 0.0045,
             $this->vehicleLng,
+            ShiftLog::TRIP_FORWARD,
         );
 
         $response = $this->actingAs($this->conductor, 'sanctum')
@@ -637,6 +738,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat + 0.0045,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ]);
 
         $response->assertForbidden();
@@ -649,6 +751,7 @@ class HailHttpTest extends TestCase
                 'vehicle_id' => $this->vehicle->id,
                 'commuter_lat' => $this->vehicleLat + 0.0045,
                 'commuter_lng' => $this->vehicleLng,
+                'trip_direction' => 'FORWARD',
             ]);
 
         $response->assertForbidden();

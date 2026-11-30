@@ -31,7 +31,8 @@ class HailController extends Controller
      * POST /api/commuter/hail
      *
      * Validates the payload via CreateHailRequest, then delegates to
-     * HailService::createHail() which enforces the 1KM radius rule.
+     * HailService::createHail() which enforces the 1KM radius and
+     * same-route rules.
      *
      * Returns:
      *   201 — hail created successfully
@@ -51,6 +52,7 @@ class HailController extends Controller
                 $validated['vehicle_id'],
                 (float) $validated['commuter_lat'],
                 (float) $validated['commuter_lng'],
+                $validated['trip_direction'],
             );
         } catch (OutsideRadiusException $e) {
             // Spec-mandated response shape: { error: 'outside_radius', distance_m: N }

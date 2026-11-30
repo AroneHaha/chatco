@@ -176,14 +176,13 @@ function CommuterLayoutInner({ children }: { children: React.ReactNode }) {
             circular highlight and slide animation. */}
         <nav className="absolute bottom-0 inset-x-0 z-50 lg:hidden pb-safe">
           <div className="bg-[#0B1E33]/90 backdrop-blur-2xl shadow-[0_-4px_30px_rgba(0,0,0,0.3)] border-t border-white/[0.06] light:bg-white/90 light:shadow-[0_-4px_24px_rgba(15,23,42,0.08)] light:border-gray-200">
-            <div ref={navRowRef} className="relative grid grid-cols-5 max-w-lg mx-auto pt-1 pb-1 md:pt-1.5 md:pb-1.5">
+            <div ref={navRowRef} className="relative grid grid-cols-6 max-w-lg mx-auto pt-1 pb-1 md:pt-1.5 md:pb-1.5">
               <MobileNavHighlight highlightRef={highlightRef} />
 
-              {/* Fare is reached from the dashboard's "Fare Matrix" action below lg:, not a tab. */}
-              {navItemsWithBadges.filter((item) => item.href !== "/fare").map((item) => {
+              {navItemsWithBadges.map((item) => {
                 const isActive = mobileActiveHref === item.href;
                 const isFeedback = item.href === "/feedback";
-                const label = item.badge > 0 ? `${item.label} — ${item.badgeLabel}` : undefined;
+                const label = item.badge > 0 ? `${item.label} — ${item.badgeLabel}` : item.mobileLabel && item.label;
                 const content = (
                   <>
                     <div
@@ -210,7 +209,7 @@ function CommuterLayoutInner({ children }: { children: React.ReactNode }) {
                     <span className={`text-[10px] font-medium mt-0.5 md:mt-1 transition-colors duration-300 leading-none truncate max-w-full px-0.5 text-center ${
                       isActive ? "text-white light:text-[#1A5FB4]" : "text-white/30 group-hover:text-white/50 light:text-gray-400 light:group-hover:text-gray-600"
                     }`}>
-                      {item.shortLabel || item.label}
+                      {item.mobileLabel ?? item.shortLabel}
                     </span>
                   </>
                 );
@@ -291,11 +290,11 @@ const GiftIcon = ({ className }: { className?: string }) => (<svg className={cla
 const BellIcon = ({ className }: { className?: string }) => (<svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" /></svg>);
 const UserIcon = ({ className }: { className?: string }) => (<svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" /></svg>);
 
-// Navigation items — 6 tabs
+// Navigation items — 6 tabs. mobileLabel: for a label too wide for the bottom nav on a 360px screen.
 const navItems = [
   { href: "/dashboard", label: "Home", shortLabel: "Home", icon: HomeIcon },
   { href: "/fare", label: "Fare", shortLabel: "Fare", icon: Calculator },
-  { href: "/lost-and-found", label: "Lost & Found", shortLabel: "Lost & Found", icon: LostFoundIcon },
+  { href: "/lost-and-found", label: "Lost & Found", shortLabel: "Lost & Found", mobileLabel: "Lost Items", icon: LostFoundIcon },
   { href: "/rewards", label: "Rewards & Announcements", shortLabel: "Rewards", icon: GiftIcon },
   { href: "/feedback", label: "Feedback", shortLabel: "Feedback", icon: BellIcon },
   { href: "/profile", label: "Profile", shortLabel: "Profile", icon: UserIcon },

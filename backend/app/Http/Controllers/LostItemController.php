@@ -65,12 +65,16 @@ class LostItemController extends Controller
     /**
      * GET /lost-found/{itemId}
      */
-    public function show(string $itemId): JsonResponse
+    public function show(Request $request, string $itemId): JsonResponse
     {
         try {
             $item = $this->lostItemService->show($itemId);
         } catch (LostFoundException $e) {
             return $this->errorResponse($e->getMessage(), 404);
+        }
+
+        if ($request->user()->isCommuter()) {
+            $item->hidePhotos();
         }
 
         return $this->successResponse($item, 'Lost item retrieved');

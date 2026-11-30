@@ -13,6 +13,7 @@
 // Haversine imported from @/lib/utils/geo (canonical source).
 
 import { haversineMeters, formatDistance } from "../../utils/geo";
+import type { TripDirection } from "../map/trip-direction";
 
 // ─── Fixed Speed Constant ────────────────────────────────────────────
 // Average jeepney speed = 25 km/h as specified.
@@ -32,6 +33,7 @@ export interface VehicleLocation {
   lng: number;
   // Extended to include "Standing" — repo has 3 capacity states
   capacityStatus: "Available" | "Standing" | "Full";
+  tripDirection: TripDirection;
   speed: number;
   lastUpdated: Date;
 }

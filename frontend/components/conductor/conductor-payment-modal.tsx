@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useConductorShift } from "@/app/(conductor)/hooks/use-conductor-shift";
 import { isOperatingDevice } from "@/lib/conductor/services/shift.service";
 import HistoryLogModal from "@/components/conductor/modals/history-log-modal";
+import { toTripDirection, type TripDirection } from "@/lib/shared/map/trip-direction";
 
 // Explicit type for dynamic import — prevents Vercel build type inference errors
 interface FareCalculatorModalProps {
@@ -12,6 +13,7 @@ interface FareCalculatorModalProps {
   onClose: () => void;
   shiftId: string;
   routeId?: string;
+  tripDirection: TripDirection;
   conductorName: string;
   unitNumber: string;
   driverName: string;
@@ -89,6 +91,7 @@ export default function ConductorPaymentModal() {
         onClose={() => setShowFareCalc(false)}
         shiftId={shift?.shiftId || ""}
         routeId={shift?.routeId}
+        tripDirection={toTripDirection(shift?.tripDirection)}
         conductorName={shift?.conductorName || "—"}
         unitNumber={shift?.unitNumber || "—"}
         driverName={shift?.driverName || "—"}
