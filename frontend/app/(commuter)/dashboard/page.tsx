@@ -2,8 +2,7 @@
 
 import { useState, useCallback, useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { Calculator, CheckCircle2, Info } from "lucide-react";
-import FareContent from "@/components/commuter/fare/fare-content";
+import { CheckCircle2, Info } from "lucide-react";
 import type { NearbyVehicle, GpsStatus } from "@/lib/shared/geo/nearby-detector";
 import { useAuth } from "@/contexts/auth-context";
 import { CommuterGreeting } from "@/components/commuter/commuter-greeting";
@@ -71,15 +70,6 @@ export default function CommuterHome() {
   const [showScan, setShowScan] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showShareRide, setShowShareRide] = useState(false);
-  // Fare sheet (below lg): mounted only while open or sliding, so the fare
-  // matrix fetch + live channel don't run on every dashboard visit.
-  const [fareSheetMounted, setFareSheetMounted] = useState(false);
-  const [fareSheetOpen, setFareSheetOpen] = useState(false);
-  const openFareSheet = () => {
-    setFareSheetMounted(true);
-    // Two frames so the off-screen start position paints before it slides up.
-    requestAnimationFrame(() => requestAnimationFrame(() => setFareSheetOpen(true)));
-  };
 
   const [isHailing, setIsHailing] = useState(false);
   // When the active hail times out (its server expires_at), so a hail restored
@@ -623,17 +613,12 @@ export default function CommuterHome() {
             </div>
           </div>
 
-          {/* Share Ride + Fare Matrix (Fare's tab is dropped from the mobile nav) */}
-          <div className="grid grid-cols-2 gap-3 mt-4">
+          <div className="grid mt-4">
             <button onClick={shareRideAction.action} className="flex items-center justify-center gap-2 py-2.5 rounded-xl transition-colors bg-white/5 hover:bg-white/10 border border-white/10 light:bg-white light:hover:bg-gray-50 light:border-gray-100 light:shadow-[0_2px_10px_rgba(15,23,42,0.08)]">
               <svg className="w-4 h-4 text-blue-300 light:text-[#1A5FB4]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                 <path strokeLinecap="round" strokeLinejoin="round" d={shareRideAction.iconPath} />
               </svg>
               <span className="text-xs font-semibold text-white/70 light:text-gray-700">{shareRideAction.label}</span>
-            </button>
-            <button onClick={openFareSheet} className="flex items-center justify-center gap-2 py-2.5 rounded-xl transition-colors bg-white/5 hover:bg-white/10 border border-white/10 light:bg-white light:hover:bg-gray-50 light:border-gray-100 light:shadow-[0_2px_10px_rgba(15,23,42,0.08)]">
-              <Calculator className="w-4 h-4 text-blue-300 light:text-[#1A5FB4]" strokeWidth={1.5} />
-              <span className="text-xs font-semibold text-white/70 light:text-gray-700">Fare Matrix</span>
             </button>
           </div>
         </div>
@@ -883,23 +868,6 @@ export default function CommuterHome() {
           {hailNoticeCard}
         </div>
       </div>
-
-      {/* --- FARE SHEET (below lg) --- */}
-      {/* z-40 keeps it under the layout's z-50 bottom nav, so it rises from
-          behind the nav to the top of the screen and slides back down behind it. */}
-      {fareSheetMounted && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Fare Matrix"
-          onTransitionEnd={(e) => {
-            if (e.target === e.currentTarget && !fareSheetOpen) setFareSheetMounted(false);
-          }}
-          className={`lg:hidden absolute inset-0 z-40 transition-transform duration-300 ease-out ${fareSheetOpen ? "translate-y-0" : "translate-y-full"}`}
-        >
-          <FareContent onClose={() => setFareSheetOpen(false)} />
-        </div>
-      )}
 
       {/* --- MODALS --- */}
       {showScan && (
